@@ -9,17 +9,51 @@
   <body>
     <main>
       <header>
-        <img class="mark" src="icons/icon128.png" alt="">
-        <div>
-          <h1>Pullr</h1>
-          <p id="tab-title">Inspecting this tab</p>
-        </div>
+        <svg class="mark" aria-hidden="true" viewBox="0 0 32 32" fill="none" stroke="currentColor" stroke-width="6" stroke-linejoin="round" stroke-linecap="round">
+          <path d="M3 3l13 9 13-9" opacity=".55"/>
+          <path d="M3 14l13 9 13-9"/>
+        </svg>
+        <h1>Pullr</h1>
+        <svg class="landscape" viewBox="0 0 220 74" aria-hidden="true">
+          <defs>
+            <linearGradient id="sky" x2="0" y2="1">
+              <stop stop-color="#234379"/>
+              <stop offset=".72" stop-color="#6ee3cd"/>
+            </linearGradient>
+          </defs>
+          <path fill="url(#sky)" d="M0 0h220v74H0z"/>
+          <circle cx="139" cy="34" r="15" fill="#ffe6b2"/>
+          <path fill="#36868b" d="M0 43Q40 24 80 37T153 40T220 17V74H0Z"/>
+          <path fill="#215671" d="M0 45Q47 52 90 40T160 46T220 36V74H0Z"/>
+          <path fill="#163453" d="M0 42Q42 37 85 52T156 55T220 43V74H0Z"/>
+          <path fill="#0c111a" d="M0 62Q42 45 96 60T170 62T220 56V74H0Z"/>
+        </svg>
       </header>
 
       <nav class="view-switcher" aria-label="Extension sections">
-        <button type="button" data-view="capture" aria-pressed="true">↓ Capture media</button>
-        <button type="button" data-view="tracking" aria-pressed="false">◷ Time tracking</button>
+        <button type="button" data-view="capture" aria-pressed="true">This tab</button>
+        <button type="button" data-view="batch" aria-pressed="false">YouTube <span id="tab-count"></span></button>
+        <button type="button" data-view="tracking" aria-pressed="false">Time tracking</button>
       </nav>
+      <p id="tab-title">Inspecting this tab</p>
+      <div id="quality-row">
+        <label for="quality">Video quality</label>
+        <select id="quality">
+          <option value="offline">1080p · Offline</option>
+          <option value="compact">720p · Compact</option>
+          <option value="best">Best · HEVC</option>
+        </select>
+      </div>
+      <section id="batch-view" hidden>
+        <div class="section-heading">
+          <h2 id="batch-label">Open YouTube videos</h2>
+          <button class="text-action" id="select-all" type="button">Clear selection</button>
+        </div>
+        <div id="video-list" role="group" aria-labelledby="batch-label"></div>
+        <p class="capture-help" id="batch-help">Select videos from any Chrome window.</p>
+        <button id="send-batch" type="button" disabled>Download selected</button>
+        <button id="review-batch" type="button" class="secondary" disabled>Review in Droppy</button>
+      </section>
       <div id="capture-view">
       <button id="send-page" type="button">Send detected video to Pullr</button>
       <p id="capture-help" class="capture-help">Play a video on this page to detect its stream.</p>
@@ -37,10 +71,7 @@
             <svg aria-hidden="true" viewBox="0 0 24 24"><path d="M12 3v11m0 0 4-4m-4 4-4-4M5 19h14"/></svg>
             <span>Download audio and add to Music</span>
           </button>
-          <button id="send-youtube" class="icon-button secondary" type="button" aria-label="Download H.265 video" title="Download H.265 video">
-            <svg aria-hidden="true" viewBox="0 0 24 24"><path d="M4 6.5h10v11H4zM14 10l6-3v10l-6-3z"/></svg>
-            <span>Download H.265 video</span>
-          </button>
+
         </div>
         <button id="confirm-apple-music" class="secondary" type="button" hidden></button>
       </section>
@@ -55,7 +86,7 @@
 
       </div>
       <section id="tracking-view" class="hours-settings" aria-labelledby="hours-title" hidden>
-        <h2>Time, on your terms.</h2>
+        <h2>Website time</h2>
         <p class="tracking-help">Keeps recording with Pullr closed. Only the websites you choose, while your browser is active.</p>
         <p id="tracking-sync" role="status"></p>
         <label class="toggle-row" for="hours-toggle">
@@ -69,11 +100,10 @@
         <div id="allowed-sites" aria-label="Allowed websites"></div>
         <details>
           <summary>Privacy terms</summary>
-          <p>Pullr records time only for websites you add here while Chrome is focused. It stores domains and YouTube titles on this Mac. The developer receives nothing. Turning this off stops new records; clear existing records in Pullr’s Activity section.</p>
+          <p>Pullr records time only for websites you add here while Chrome is focused. It stores domains and YouTube titles on this Mac. The developer receives nothing. Turning this off stops new records. Clear existing records in Pullr’s Time tracking section.</p>
         </details>
       </section>
 
-      <p class="privacy">Pullr does not bypass DRM or access controls.</p>
       <p id="status" role="status" aria-live="polite"></p>
     </main>
 

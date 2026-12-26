@@ -1,0 +1,15 @@
+{
+  "id": "pullr",
+  "name": "Pullr",
+  "version": "1.0.0",
+  "summary": "Save copied video links and YouTube tabs from the notch",
+  "description": "Offers a download when you copy a supported video link. Choose 1080p, 720p or best quality, or send selected YouTube tabs from Chrome. Nothing downloads before you confirm. Requires Pullr on this Mac.",
+  "category": "Productivity",
+  "kit": { "abi": 1, "minAPI": "1.30.0" },
+  "minAppVersion": "15.3.0",
+  "capabilities": ["clipboard-read", "expanded-surface"],
+  "surfaces": ["shelf-widget", "expanded-surface", "settings-pane"],
+  "icon": "PullrDroplet.icon",
+  "creator": { "name": "Italian-seasoning", "kind": "community", "avatar": "Creator.png", "url": "https://github.com/Italian-seasoning" },
+  "keywords": ["download", "video", "offline", "youtube", "pinterest"]
+}

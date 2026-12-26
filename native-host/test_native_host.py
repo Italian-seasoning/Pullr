@@ -22,6 +22,20 @@ from pullr_native_host import (
 )
 
 
+batch = {"action": "batch", "ids": ["one", "two", "one"], "presetID": "B2C3D4E5-F6A7-48B9-8C20-222222222222"}
+batch_link = urlparse(build_deep_link(batch))
+assert batch_link.netloc == "batch" and parse_qs(batch_link.query)["ids"] == ["one,two"]
+assert build_deep_link({**batch, "action": "reviewBatch"}).startswith("droppy://droplet/pullr/review?")
+for ids in [[], ["bad&id=bad"], [1], ["a"] * 201, "abc", None]:
+    assert build_deep_link({**batch, "ids": ids}) is None
+assert build_deep_link({**batch, "presetID": "bad"}) is None
+with patch("pullr_native_host.read_message", return_value=batch), patch("pullr_native_host.write_diagnostic"), \
+     patch("pullr_native_host.write_message") as reply, patch("subprocess.run", return_value=SimpleNamespace(returncode=0)) as launch:
+    main()
+    launch.assert_called_once()
+    assert launch.call_args.args[0] == ["open", "-g", "-j", "-b", "app.pullr.Pullr", batch_link.geturl()]
+    reply.assert_called_once_with({"ok": True})
+
 with tempfile.TemporaryDirectory() as directory:
     tracking_import_check = subprocess.run([sys.executable, "-c", """
 import sys

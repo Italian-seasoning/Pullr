@@ -15,6 +15,7 @@ enum DuplicateHandling: String, Codable, CaseIterable, Identifiable {
 }
 
 struct AppSettings: Codable, Hashable {
+    var preferredPresetID = ExportPreset.Defaults.mp41080
     var downloadFolder: String
     var namingTemplate: String
     var duplicateHandling: DuplicateHandling
@@ -28,6 +29,7 @@ struct AppSettings: Codable, Hashable {
     var showRawLogsByDefault: Bool
 
     enum CodingKeys: String, CodingKey {
+        case preferredPresetID
         case downloadFolder
         case namingTemplate
         case duplicateHandling
@@ -71,6 +73,7 @@ struct AppSettings: Codable, Hashable {
         let container = try decoder.container(keyedBy: CodingKeys.self)
         let defaults = AppSettings.default
 
+        self.preferredPresetID = try container.decodeIfPresent(UUID.self, forKey: .preferredPresetID) ?? defaults.preferredPresetID
         self.downloadFolder = try container.decodeIfPresent(String.self, forKey: .downloadFolder) ?? defaults.downloadFolder
         self.namingTemplate = try container.decodeIfPresent(String.self, forKey: .namingTemplate) ?? defaults.namingTemplate
         self.duplicateHandling = try container.decodeIfPresent(DuplicateHandling.self, forKey: .duplicateHandling) ?? defaults.duplicateHandling

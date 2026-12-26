@@ -81,12 +81,30 @@ def save_thumbnail(data_url, directory=None):
     return path.resolve().as_uri()
 
 
+VIDEO_PRESETS = {
+    "B2C3D4E5-F6A7-48B9-8C20-222222222222",
+    "C3D4E5F6-A7B8-49C0-8D30-333333333333",
+    "A1B2C3D4-E5F6-47A8-9B10-111111111111",
+}
+
+
 def build_deep_link(message, thumbnail_directory=None):
     if not isinstance(message, dict):
         return None
 
+    if message.get("action") in ("batch", "reviewBatch"):
+        ids = message.get("ids")
+        preset = message.get("presetID")
+        if not isinstance(ids, list) or not 1 <= len(ids) <= 200 or not isinstance(preset, str) or preset not in VIDEO_PRESETS:
+            return None
+        if not all(isinstance(value, str) and re.fullmatch(r"[A-Za-z0-9_-]{1,64}", value) for value in ids):
+            return None
+        params = {"ids": ",".join(dict.fromkeys(ids)), "presetID": preset}
+        route = "droppy://droplet/pullr/review" if message["action"] == "reviewBatch" else "pullr://batch"
+        return f"{route}?{urlencode(params)}"
+
     url = message.get("url", "")
-    if urlparse(url).scheme not in {"http", "https"}:
+    if not isinstance(url, str) or len(url) > 8192 or urlparse(url).scheme not in {"http", "https"}:
         return None
 
     params = {"url": url}
@@ -431,9 +449,19 @@ def main():
         write_message({"ok": False, "error": "missing_url"})
         return
 
+    if action == "reviewBatch":
+        droplet = Path.home() / "Library/Application Support/Droppy/Droplets/pullr"
+        if not any(droplet.glob("*.droplet")):
+            write_message({"ok": False, "error": "droplet_missing"})
+            return
+        command = ["open", "-g", "-b", "iordv.Droppy", deep_link]
+    elif action == "batch" or message.get("start") is True:
+        command = ["open", "-g", "-j", "-b", "app.pullr.Pullr", deep_link]
+    else:
+        command = ["open", deep_link]
     try:
         opened = subprocess.run(
-            ["open", deep_link],
+            command,
             stdout=subprocess.DEVNULL,
             stderr=subprocess.DEVNULL,
             check=False,

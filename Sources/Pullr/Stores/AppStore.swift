@@ -5,7 +5,9 @@ import OSLog
 @MainActor
 final class AppStore: ObservableObject {
     @Published var selectedSection: AppSection = .downloads
-    @Published var queueViewMode: QueueViewMode = .grid
+    @Published var queueViewMode: QueueViewMode = QueueViewMode(rawValue: UserDefaults.standard.string(forKey: "queueViewMode") ?? "") ?? .grid {
+        didSet { UserDefaults.standard.set(queueViewMode.rawValue, forKey: "queueViewMode") }
+    }
     @Published var items: [DownloadItem] = []
     @Published var presets: [ExportPreset] = []
     @Published var settings: AppSettings
@@ -40,6 +42,10 @@ final class AppStore: ObservableObject {
     private let downloadLogStore: DownloadLogStore
     private let logger = Logger(subsystem: "app.pullr.Pullr", category: "Downloads")
     private var metadataFetchIDs: Set<UUID> = []
+    private var pendingMetadata: [UUID] = []
+    // nil means the user pressed Start for the entire queue.
+    private var quickRunIDs: Set<UUID>?
+    private var quickFeedbackIDs: Set<UUID> = []
     private var transient403RetryItemIDs: Set<UUID> = []
     private var downloadAttemptIDs: [UUID: UUID] = [:]
     private var lastClipboardChangeCount = -1
@@ -101,6 +107,11 @@ final class AppStore: ObservableObject {
                 updateYTDLP(isAutomatic: true)
             }
         }
+    }
+
+    var defaultPresetID: UUID {
+        if visiblePresets.contains(where: { $0.id == settings.preferredPresetID }) { return settings.preferredPresetID }
+        return visiblePresets.first?.id ?? ExportPreset.Defaults.mp41080
     }
 
     var visiblePresets: [ExportPreset] {
@@ -369,7 +380,7 @@ final class AppStore: ObservableObject {
         }
 
         let extracted = URLExtractor.extract(from: string).urls
-        guard let candidate = extracted.first(where: { URLExtractor.isLikelyMediaURL($0.normalizedURL) }),
+        guard let candidate = extracted.first(where: { URLExtractor.quickLink($0.normalizedURL) != nil || URLExtractor.isLikelyMediaURL($0.normalizedURL) }),
               !items.contains(where: { $0.url == candidate.normalizedURL })
         else {
             clipboardSuggestion = nil
@@ -380,12 +391,13 @@ final class AppStore: ObservableObject {
     }
 
     func addFromDeepLink(_ url: URL) {
-        guard url.scheme == "pullr", url.host == "add" else { return }
+        guard url.scheme == "pullr", ["add", "batch"].contains(url.host ?? "") else { return }
         if let request = BrowserPresetRequest(deepLink: url), preset(id: request.presetID) != nil {
             selectedSection = .downloads
-            let itemIDs = addURLs(from: request.url, source: "browser extension", selectedPresetID: request.presetID)
-            if request.startImmediately, !itemIDs.isEmpty {
-                startQueue()
+            if request.startImmediately {
+                startQuickDownload(request)
+            } else {
+                addURLs(from: request.url, source: "browser extension", selectedPresetID: request.presetID)
             }
             return
         }
@@ -398,6 +410,76 @@ final class AppStore: ObservableObject {
         selectedSection = .downloads
         browserCaptureSuggestion = suggestion
         probeBrowserCapture(suggestion)
+    }
+
+    private func startQuickDownload(_ request: BrowserPresetRequest) {
+        refreshDependencies()
+        guard dependencyReport.isReady, let path = dependencyReport.ytDLP.resolvedPath, queueStorageError == nil else {
+            showToast("Check queue storage and dependencies before downloading.", kind: .error)
+            postQuickStatus("Check Pullr settings")
+            return
+        }
+        func identity(_ value: String) -> String {
+            URLExtractor.youtubeID(value).map { "youtube:" + $0 } ?? value
+        }
+        let requested = Set(request.urls.map(identity))
+        var queued = Set<UUID>()
+        var seen = Set<String>()
+        for item in items where item.selectedPresetID == request.presetID {
+            let key = identity(item.url)
+            guard requested.contains(key), !seen.contains(key) else { continue }
+            switch item.status {
+            case .cancelled, .failed: continue
+            case .completed:
+                guard settings.duplicateHandling == .ignore, let path = item.outputPath,
+                      FileManager.default.fileExists(atPath: path) else { continue }
+            case .waiting:
+                // An explicit Download should start an already-pasted video,
+                // without starting other items left in the app's queue.
+                if quickRunIDs?.contains(item.id) != true && !item.isPlaylist { queued.insert(item.id) }
+            default: break
+            }
+            seen.insert(key)
+        }
+        let fresh = request.urls.filter { seen.insert(identity($0)).inserted }
+        guard !fresh.isEmpty || !queued.isEmpty else {
+            showToast("Already queued or downloaded.", kind: .info)
+            postQuickStatus("Already added")
+            return
+        }
+        // Avoid a second yt-dlp invocation per link. The download itself
+        // reports title and artwork before transferring any media.
+        let additions = fresh.map { DownloadItem(url: $0, selectedPresetID: request.presetID) }
+        let ids = queued.union(additions.map(\.id))
+        items.insert(contentsOf: additions, at: 0)
+        clipboardSuggestion = nil
+        persistQueue()
+        guard queueStorageError == nil else { postQuickStatus("Check queue storage"); return }
+        if !isQueueRunning { quickRunIDs = ids } else { quickRunIDs?.formUnion(ids) }
+        quickFeedbackIDs.formUnion(ids)
+        isQueueRunning = true
+        showToast("Added \(ids.count) to downloads.", kind: .success)
+        processAvailableSlots(ytDLPPath: path)
+    }
+
+    private func postQuickStatus(_ message: String) {
+        // Only aggregate text crosses the process boundary. No URL or title.
+        DistributedNotificationCenter.default().postNotificationName(
+            Notification.Name("app.pullr.quickStatus"), object: message, userInfo: nil, deliverImmediately: true)
+    }
+
+    private func updateQuickStatus() {
+        guard !quickFeedbackIDs.isEmpty else { return }
+        let tracked = items.filter { quickFeedbackIDs.contains($0.id) }
+        let left = tracked.filter { !$0.status.isTerminal }.count
+        if left > 0 {
+            postQuickStatus("\(left) remaining")
+        } else {
+            let failed = tracked.filter { $0.status == .failed }.count
+            let saved = tracked.filter { $0.status == .completed }.count
+            postQuickStatus(failed > 0 ? "\(saved) saved · \(failed) failed" : "\(saved) saved")
+            quickFeedbackIDs.removeAll()
+        }
     }
 
     @discardableResult
@@ -420,7 +502,7 @@ final class AppStore: ObservableObject {
             return []
         }
 
-        let presetID = selectedPresetID ?? visiblePresets.first?.id ?? ExportPreset.Defaults.bestMP4
+        let presetID = selectedPresetID ?? defaultPresetID
         let newItems = result.urls.map { extracted in
             DownloadItem(
                 url: extracted.normalizedURL,
@@ -473,6 +555,7 @@ final class AppStore: ObservableObject {
             return
         }
 
+        quickRunIDs = nil
         let failedIDs = items.filter { $0.status == .failed }.map(\.id)
         for itemID in failedIDs {
             guard let index = items.firstIndex(where: { $0.id == itemID }) else { continue }
@@ -509,6 +592,9 @@ final class AppStore: ObservableObject {
             }
         }
         activeItemIDs = []
+        quickRunIDs = nil
+        if !quickFeedbackIDs.isEmpty { postQuickStatus("Queue stopped") }
+        quickFeedbackIDs.removeAll()
         persistQueue()
         showToast("Queue stopped.", kind: .info)
     }
@@ -536,6 +622,7 @@ final class AppStore: ObservableObject {
             appendLog("Cancelled by user.", to: item.id)
             logger.info("Download cancelled id=\(item.id.uuidString, privacy: .public)")
             persistQueue()
+            updateQuickStatus()
         }
     }
 
@@ -584,6 +671,7 @@ final class AppStore: ObservableObject {
 
         transient403RetryItemIDs.remove(item.id)
         items[index].prepareForRetry()
+        quickRunIDs?.insert(item.id)
         appendLog("Retry queued.", to: item.id)
         logger.info("Download retry queued id=\(item.id.uuidString, privacy: .public)")
         persistQueue()
@@ -610,6 +698,8 @@ final class AppStore: ObservableObject {
             return
         }
         items.removeAll { $0.id == item.id }
+        quickRunIDs?.remove(item.id)
+        updateQuickStatus()
         persistQueue()
     }
 
@@ -978,7 +1068,7 @@ final class AppStore: ObservableObject {
     }
 
     private func prefetchMissingMetadata() {
-        for item in items where !item.status.isTerminal && (item.title == nil || item.thumbnailURL == nil || item.uploader == nil) {
+        for item in items where item.status == .waiting && (item.title == nil || item.thumbnailURL == nil || item.uploader == nil) {
             prefetchMetadata(for: item.id)
         }
     }
@@ -987,14 +1077,19 @@ final class AppStore: ObservableObject {
         guard let index = items.firstIndex(where: { $0.id == itemID }) else { return }
         let item = items[index]
 
-        if !force, item.title != nil, item.uploader != nil, item.thumbnailURL != nil {
-            return
+        if !force {
+            guard !quickFeedbackIDs.contains(itemID) else { return }
+            if item.title != nil, item.uploader != nil, item.thumbnailURL != nil { return }
         }
 
         refreshDependencies()
         guard let ytDLPPath = dependencyReport.ytDLP.resolvedPath else { return }
         guard !metadataFetchIDs.contains(itemID) else { return }
 
+        if metadataFetchIDs.count >= 2 {
+            if !pendingMetadata.contains(itemID) { pendingMetadata.append(itemID) }
+            return
+        }
         metadataFetchIDs.insert(itemID)
         appendLog("Fetching metadata...", to: itemID)
         persistQueue()
@@ -1009,6 +1104,12 @@ final class AppStore: ObservableObject {
             Task { @MainActor in
                 guard let self else { return }
                 self.metadataFetchIDs.remove(itemID)
+                while self.metadataFetchIDs.count < 2, !self.pendingMetadata.isEmpty {
+                    let next = self.pendingMetadata.removeFirst()
+                    if self.items.contains(where: { $0.id == next && $0.status == .waiting }) {
+                        self.prefetchMetadata(for: next)
+                    }
+                }
                 guard self.items.contains(where: { $0.id == itemID }) else { return }
 
                 switch result {
@@ -1028,21 +1129,36 @@ final class AppStore: ObservableObject {
 
         activeItemIDs = queueManager.activeItemIDs()
 
-        while activeItemIDs.count < maxConcurrentDownloads,
-              let index = items.firstIndex(where: { $0.status == .waiting }) {
+        func eligible(_ item: DownloadItem) -> Bool {
+            item.status == .waiting && (quickRunIDs?.contains(item.id) ?? true)
+        }
+        while activeItemIDs.count < maxConcurrentDownloads {
+            let youtubeBusy = items.contains { activeItemIDs.contains($0.id) && URLExtractor.isYouTubeURL($0.url) }
+            guard let index = items.firstIndex(where: { eligible($0) && !(youtubeBusy && URLExtractor.isYouTubeURL($0.url)) })
+            else { break }
             startItem(at: index, ytDLPPath: ytDLPPath)
             activeItemIDs = queueManager.activeItemIDs()
         }
 
-        if activeItemIDs.isEmpty && !items.contains(where: { $0.status == .waiting }) {
+        updateQuickStatus()
+        if activeItemIDs.isEmpty && !items.contains(where: eligible) {
             isQueueRunning = false
-            showToast("Queue complete.", kind: .success)
+            quickRunIDs = nil
+            showToast("Queue finished.", kind: .info)
         }
     }
 
     private func startItem(at index: Int, ytDLPPath: String) {
         let item = items[index]
         let preset = preset(id: item.selectedPresetID) ?? visiblePresets.first ?? ExportPreset.defaultPresets[0]
+        var discriminator = item.referrerURL == nil ? nil : String(item.id.uuidString.prefix(8))
+        if preset.kind == .video, preset.isDefault, item.sourcePlaylistTitle == nil,
+           !item.isPlaylist, settings.namingTemplate == "%(title)s.%(ext)s",
+           let videoID = URLExtractor.youtubeID(item.url) {
+            // Separate identically titled videos and different travel qualities.
+            let quality = preset.maxHeight.map { "\($0)p" } ?? "best"
+            discriminator = "\(videoID) \(quality)"
+        }
         let request = DownloadCommandRequest(
             url: item.url,
             preset: preset,
@@ -1057,13 +1173,13 @@ final class AppStore: ObservableObject {
             concurrentFragments: settings.maxConcurrentFragments,
             userAgent: item.userAgent,
             originURL: item.originURL,
-            outputDiscriminator: item.referrerURL == nil ? nil : String(item.id.uuidString.prefix(8))
+            outputDiscriminator: discriminator
         )
 
         do {
             let arguments = try CommandBuilder.buildArguments(for: request)
-            let needsHEVC = CommandBuilder.requiresHEVC(for: request)
-            if needsHEVC && request.ffmpegPath == nil {
+            let checkFormat = CommandBuilder.checksPlaybackFormat(for: request)
+            if checkFormat && request.ffmpegPath == nil {
                 throw YTDLPServiceError.missingFFmpeg
             }
             items[index].status = .fetchingInfo
@@ -1078,7 +1194,8 @@ final class AppStore: ObservableObject {
                 itemID: item.id,
                 ytDLPPath: ytDLPPath,
                 arguments: arguments,
-                hevcFFmpegPath: needsHEVC ? request.ffmpegPath : nil,
+                hevcFFmpegPath: checkFormat ? request.ffmpegPath : nil,
+                keepH264: !CommandBuilder.requiresHEVC(for: request),
                 eventHandler: { [weak self] event in
                     Task { @MainActor in
                         guard let self, self.downloadAttemptIDs[item.id] == attemptID else { return }
@@ -1113,6 +1230,10 @@ final class AppStore: ObservableObject {
         guard let index = items.firstIndex(where: { $0.id == itemID }) else { return }
 
         switch event {
+        case .metadata(let title, let uploader, let thumbnail):
+            items[index].title = title ?? items[index].title
+            items[index].uploader = uploader ?? items[index].uploader
+            items[index].thumbnailURL = thumbnail.flatMap { URLExtractor.webURL($0)?.absoluteString } ?? items[index].thumbnailURL
         case .log(let line):
             appendLog(line, to: itemID)
             return
@@ -1200,7 +1321,7 @@ final class AppStore: ObservableObject {
                 items[index].status = .failed
                 items[index].speed = nil
                 items[index].eta = nil
-                items[index].errorMessage = "yt-dlp exited with code \(ytdlpResult.exitCode). Open logs for details."
+                items[index].errorMessage = YTDLPService.failureMessage(url: items[index].url, logs: items[index].logs, code: ytdlpResult.exitCode)
                 appendLog("yt-dlp exited with code \(ytdlpResult.exitCode).", to: itemID)
                 logger.error("yt-dlp failed id=\(itemID.uuidString, privacy: .public) exitCode=\(ytdlpResult.exitCode, privacy: .public)")
             }

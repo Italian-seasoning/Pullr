@@ -55,25 +55,65 @@ enum URLExtractor {
         return host == "youtu.be" || host == "youtube.com" || host.hasSuffix(".youtube.com")
     }
 
-    static func singleYouTubeVideoURL(_ string: String) -> String {
-        guard var components = URLComponents(string: string),
-              let host = components.host?.lowercased(),
-              host == "youtu.be" || host == "youtube.com" || host.hasSuffix(".youtube.com")
-        else { return string }
+    static func webURL(_ value: String) -> URL? {
+        guard !value.isEmpty, value.utf8.count <= 8192,
+              value.rangeOfCharacter(from: .whitespacesAndNewlines.union(.controlCharacters)) == nil,
+              let url = URL(string: value), ["http", "https"].contains(url.scheme?.lowercased() ?? ""),
+              url.host?.isEmpty == false, url.user == nil, url.password == nil else { return nil }
+        return url
+    }
 
-        let videoID: String?
-        if host == "youtu.be" {
-            videoID = components.path.split(separator: "/").first.map(String.init)
-            components.host = "www.youtube.com"
-        } else {
-            videoID = components.queryItems?.first(where: { $0.name == "v" })?.value
-                ?? (components.path.hasPrefix("/shorts/") ? components.path.split(separator: "/").dropFirst().first.map(String.init) : nil)
+    static func youtubeID(_ value: String) -> String? {
+        guard let url = webURL(value), isYouTubeURL(value) else { return nil }
+        let parts = url.path.split(separator: "/")
+        let id: String?
+        if url.host?.lowercased() == "youtu.be" {
+            id = parts.first.map(String.init)
+        } else if url.path == "/watch" {
+            id = URLComponents(url: url, resolvingAgainstBaseURL: false)?.queryItems?.first { $0.name == "v" }?.value
+        } else if parts.count == 2, ["shorts", "live", "embed"].contains(parts[0]) {
+            id = String(parts[1])
+        } else { return nil }
+        guard let id, isVideoID(id) else { return nil }
+        return id
+    }
+
+    static func isVideoID(_ id: String) -> Bool {
+        (1...64).contains(id.utf8.count) && id.utf8.allSatisfy {
+            (65...90).contains($0) || (97...122).contains($0) || (48...57).contains($0) || $0 == 45 || $0 == 95
         }
-        guard let videoID, !videoID.isEmpty else { return string }
-        components.path = "/watch"
-        components.queryItems = [URLQueryItem(name: "v", value: videoID)]
-        components.fragment = nil
-        return components.url?.absoluteString ?? string
+    }
+
+    static func singleYouTubeVideoURL(_ string: String) -> String {
+        guard let id = youtubeID(string), let url = URL(string: string), let host = url.host?.lowercased() else { return string }
+        return "https://\(host == "youtu.be" ? "www.youtube.com" : host)/watch?v=\(id)"
+    }
+
+    static func quickLink(_ text: String) -> String? {
+        let value = text.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard let url = webURL(value), let host = url.host?.lowercased() else { return nil }
+        if let id = youtubeID(value) { return "https://www.youtube.com/watch?v=\(id)" }
+        if isYouTubeURL(value) { return nil }
+        let parts = url.path.split(separator: "/")
+        if host == "pin.it", !parts.isEmpty { return value }
+        let domains = ["pinterest.com", "pinterest.ca", "pinterest.co.uk", "pinterest.de", "pinterest.fr",
+                       "pinterest.com.au", "pinterest.es", "pinterest.it", "pinterest.jp", "pinterest.co.kr"]
+        if domains.contains(where: { host == $0 || host.hasSuffix("." + $0) }) {
+            return parts.count >= 2 && parts[0] == "pin" ? value : nil
+        }
+        if host == "pinimg.com" || host.hasSuffix(".pinimg.com") {
+            return url.pathExtension.lowercased() == "mp4" || isHLSURL(value) ? value : nil
+        }
+        guard !parts.isEmpty, !["mp3", "m4a", "aac", "jpg", "png", "jpeg"].contains(url.pathExtension.lowercased())
+        else { return nil }
+        return isLikelyMediaURL(value) ? value : nil
+    }
+
+    static func batchURLs(_ ids: String) -> [String]? {
+        let parts = ids.components(separatedBy: ",")
+        guard parts.count <= 200, parts.allSatisfy(isVideoID) else { return nil }
+        var seen = Set<String>()
+        return parts.filter { seen.insert($0).inserted }.map { "https://www.youtube.com/watch?v=\($0)" }
     }
 
     static func isHLSURL(_ string: String) -> Bool {

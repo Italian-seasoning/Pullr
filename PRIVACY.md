@@ -2,6 +2,12 @@
 
 Pullr is local software. The developer does not receive website activity, listening history, downloads, settings, or diagnostics. Pullr has no user accounts, analytics, advertising SDKs, telemetry service, or tracking server.
 
+## Video links and batches
+
+When you open the extension, it checks tab addresses for YouTube videos and displays their titles locally. The tab list lives in the popup. Only the selected video IDs and quality are sent to Pullr or Droppy for a batch. This works independently of time tracking.
+
+The optional Droppy extension checks new clipboard contents locally for supported video links. It skips concealed and transient items. A suggestion expires after 20 seconds, and sending a link to Pullr requires confirmation. You can turn suggestions off in the droplet settings. The native app shares short queue status messages with Droppy on this Mac without video titles or URLs.
+
 ## Hours tracking
 
 Website hours tracking is **off by default**. It starts only after you add a website in the Chrome extension and enable **Track allowed websites**. Added domains include their subdomains. All other websites are ignored.
@@ -22,4 +28,4 @@ Pullr contacts third parties only for a feature you use: requested media sites f
 
 The public repository and release packages must not contain local activity files, download history, diagnostics, settings, credentials, private signing keys, or absolute home-directory paths. Generated builds and common local-data filenames are excluded from Git.
 
-Last updated: 2026-09-27.
+Last updated December 26, 2026.

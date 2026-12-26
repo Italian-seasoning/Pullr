@@ -12,6 +12,7 @@ struct BinaryCheck: Hashable {
 
 struct DependencyReport: Hashable {
     var ytDLP: BinaryCheck
+    var deno: BinaryCheck
     var ffmpeg: BinaryCheck
 
     var isReady: Bool {
@@ -31,6 +32,7 @@ enum DependencyChecker {
                     "\(NSHomeDirectory())/.local/bin/yt-dlp"
                 ]
             ),
+            deno: checkBinary(name: "deno", configuredPath: "", defaultCandidates: CommandBuilder.denoCandidates),
             ffmpeg: checkBinary(
                 name: "ffmpeg",
                 configuredPath: settings.ffmpegPath,

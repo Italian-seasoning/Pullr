@@ -44,32 +44,28 @@ final class PresetStore {
     }
 
     private func reconcileDefaults(in presets: [ExportPreset]) -> [ExportPreset] {
-        var byID = Dictionary(uniqueKeysWithValues: presets.map { ($0.id, $0) })
-
-        for defaultPreset in ExportPreset.defaultPresets {
-            if defaultPreset.id == ExportPreset.Defaults.bestYouTubeAudio,
-               var savedPreset = byID[defaultPreset.id] {
-                savedPreset.formatSelector = defaultPreset.formatSelector
-                savedPreset.forceSingleItem = defaultPreset.forceSingleItem
-                savedPreset.customArguments = defaultPreset.customArguments
-                byID[defaultPreset.id] = savedPreset
-            } else if let savedPreset = byID[defaultPreset.id],
-                      let height = defaultPreset.maxHeight {
-                let oldSelector = "bv*[height<=\(height)]+ba/b[height<=\(height)]"
-                if let newSelector = defaultPreset.formatSelector,
-                   savedPreset.formatSelector == oldSelector && savedPreset.customArguments.contains(oldSelector) {
-                    var updated = savedPreset
-                    updated.formatSelector = newSelector
-                    updated.customArguments = savedPreset.customArguments.map { $0 == oldSelector ? newSelector : $0 }
-                    byID[defaultPreset.id] = updated
-                }
-            } else if byID[defaultPreset.id] == nil {
-                byID[defaultPreset.id] = defaultPreset
+        let defaults = Dictionary(uniqueKeysWithValues: ExportPreset.defaultPresets.map { ($0.id, $0) })
+        let updated = presets.map { saved -> ExportPreset in
+            guard let current = defaults[saved.id], saved.isDefault else { return saved }
+            var result = saved
+            if saved.kind == .video, current.kind == .video {
+                let oldSelector = current.maxHeight.map { "bv*[height<=\($0)]+ba/b[height<=?\($0)]" } ?? "bv*+ba/b"
+                let oldSort = saved.id == ExportPreset.Defaults.storageSaver ? ["-S", "res:720,+size,+br"] : []
+                let legacy = [oldSelector, oldSelector.replacingOccurrences(of: "<=?", with: "<=")]
+                guard legacy.contains(where: { saved.customArguments == ["-f", $0] + oldSort + ["--merge-output-format", "mp4"] })
+                else { return saved }
+                result.formatSelector = current.formatSelector
+                result.customArguments = current.customArguments
+                if ["Best MP4", "1080p MP4", "720p MP4"].contains(saved.name) { result.name = current.name }
+                if !current.isVisibleInDropdown { result.isVisibleInDropdown = false }
+            } else if saved.id == ExportPreset.Defaults.bestYouTubeAudio {
+                result.formatSelector = current.formatSelector
+                result.forceSingleItem = current.forceSingleItem
+                result.customArguments = current.customArguments
             }
+            return result
         }
-
-        let orderedDefaults = ExportPreset.defaultPresets.compactMap { byID.removeValue(forKey: $0.id) }
-        let custom = presets.filter { !$0.isDefault && byID[$0.id] != nil }
-        return orderedDefaults + custom
+        let savedIDs = Set(updated.map(\.id))
+        return updated + ExportPreset.defaultPresets.filter { !savedIDs.contains($0.id) }
     }
 }

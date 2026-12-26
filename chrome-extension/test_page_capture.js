@@ -40,7 +40,7 @@ assert.deepEqual(playbackMessages(), [], "Media events must not publish retired 
 let bridgeMessage;
 const forwarded = [];
 globalThis.addEventListener = (name, listener) => { if (name === "message") bridgeMessage = listener; };
-globalThis.chrome = { runtime: { sendMessage: message => { forwarded.push(message); return Promise.resolve(); } } };
+globalThis.chrome = { runtime: { id: "pullr-test", sendMessage: message => { forwarded.push(message); return Promise.resolve(); } } };
 require("./content-bridge.js");
 bridgeMessage({ source: window, data: { source: "pullr-playback", playing: true } });
 assert.deepEqual(forwarded, [], "Old page playback messages must not wake the background worker");

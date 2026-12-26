@@ -3,169 +3,138 @@ import SwiftUI
 struct ToolbarView: View {
     @EnvironmentObject private var store: AppStore
     @Binding var isInspectorPresented: Bool
+    @Binding var search: String
     @State private var link = ""
-    @State private var isPasteSheetPresented = false
-    @FocusState private var linkFieldFocused: Bool
+    @FocusState private var focused: Bool
 
     var body: some View {
-        ViewThatFits(in: .horizontal) {
-            fullControls
-            compactControls
-        }
-        .controlSize(.regular)
-        .padding(.horizontal, 12)
-        .frame(height: 46)
-        .glassPanel(cornerRadius: 23, material: .ultraThinMaterial)
-        .padding(.horizontal, 10)
-        .padding(.top, 10)
-        .padding(.bottom, 8)
-        .sheet(isPresented: $isPasteSheetPresented) {
-            PasteURLsSheet()
-                .environmentObject(store)
-        }
-    }
-
-    private var fullControls: some View {
-        HStack(spacing: 10) {
-            linkEntry(minWidth: 250)
-
-            Button("Add link", action: addLinks)
-                .buttonStyle(.borderedProminent)
-                .tint(AppTheme.accent)
-                .disabled(link.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
-
-            addMenu
-
-            if store.selectedSection == .downloads {
-                Divider()
-                    .frame(height: 20)
-                inspectorButton
-            }
-            queueButton
-        }
-    }
-
-    private var compactControls: some View {
-        HStack(spacing: 8) {
-            linkEntry(minWidth: 140)
-
-            Button(action: addLinks) {
-                Image(systemName: "plus")
-            }
-            .buttonStyle(.borderedProminent)
-            .tint(AppTheme.accent)
-            .disabled(link.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
-            .help("Add link")
-            .accessibilityLabel("Add link")
-
-            Menu {
-                Button("Add from Clipboard") {
-                    store.addFromClipboard()
+        VStack(spacing: 18) {
+            HStack(spacing: 12) {
+                Text("Downloads")
+                    .font(.system(size: 26, weight: .bold, design: .rounded))
+                    .tracking(-0.6)
+                    .fixedSize()
+                Spacer(minLength: 0)
+                HStack(spacing: 6) {
+                    Image(systemName: "magnifyingglass")
+                    TextField("", text: $search)
+                        .textFieldStyle(.plain)
+                        .tint(AppTheme.subtleAccent)
+                        .foregroundStyle(AppTheme.primaryText)
+                        .fieldHint("Search", isEmpty: search.isEmpty)
+                    if !search.isEmpty {
+                        Button { search = "" } label: { Image(systemName: "xmark.circle.fill") }
+                            .buttonStyle(.plain).accessibilityLabel("Clear search")
+                    }
                 }
-                Button("Paste multiple links") {
-                    isPasteSheetPresented = true
+                .foregroundStyle(AppTheme.secondaryText)
+                .padding(.horizontal, 9)
+                .frame(minWidth: 70, maxWidth: 176, minHeight: 30)
+                .background(AppTheme.controlFill, in: RoundedRectangle(cornerRadius: 9))
+                HStack(spacing: 2) {
+                    ForEach(QueueViewMode.allCases) { mode in
+                        Button { store.queueViewMode = mode } label: {
+                            Image(systemName: mode.systemImage)
+                                .frame(width: 30, height: 26)
+                                .foregroundStyle(mode == store.queueViewMode ? AppTheme.subtleAccent : AppTheme.secondaryText)
+                                .background(mode == store.queueViewMode ? AppTheme.controlFill : Color.clear,
+                                            in: RoundedRectangle(cornerRadius: 7))
+                        }
+                        .buttonStyle(.plain)
+                        .accessibilityLabel(mode.title)
+                        .accessibilityAddTraits(mode == store.queueViewMode ? .isSelected : [])
+                        .help(mode.title)
+                    }
                 }
-                Button("Manage season") {
-                    store.presentSeasonManager()
-                }
-                .disabled(store.seasonPlan == nil)
-            } label: {
-                Image(systemName: "ellipsis.circle")
-            }
-            .menuStyle(.borderlessButton)
-            .frame(width: 28)
-            .accessibilityLabel("More download actions")
-
-            if store.selectedSection == .downloads {
-                inspectorButton
-            }
-            queueButton
-                .labelStyle(.iconOnly)
-                .help(store.isQueueRunning ? "Stop downloads" : "Start downloads")
-        }
-    }
-
-    private func linkEntry(minWidth: CGFloat) -> some View {
-        HStack(spacing: 8) {
-            Image(systemName: detectedHLS ? "dot.radiowaves.left.and.right" : "link")
-                .foregroundStyle(detectedHLS ? AppTheme.accent : AppTheme.tertiaryText)
-
-            TextField("Paste a video, playlist, season, or M3U8 link", text: $link)
-                .textFieldStyle(.plain)
-                .focused($linkFieldFocused)
-                .onSubmit(addLinks)
-
-            if !link.isEmpty {
-                Button {
-                    link = ""
-                } label: {
-                    Image(systemName: "xmark.circle.fill")
+                .padding(2)
+                .background(AppTheme.controlFill, in: RoundedRectangle(cornerRadius: 9))
+                Button { isInspectorPresented.toggle() } label: {
+                    Image(systemName: "sidebar.trailing")
+                        .foregroundStyle(isInspectorPresented ? AppTheme.subtleAccent : AppTheme.secondaryText)
+                        .frame(width: 26, height: 30)
                 }
                 .buttonStyle(.plain)
-                .foregroundStyle(AppTheme.tertiaryText)
-                .accessibilityLabel("Clear link")
+                .disabled(store.items.isEmpty)
+                .help(isInspectorPresented ? "Hide inspector" : "Show inspector")
+                .accessibilityLabel(isInspectorPresented ? "Hide inspector" : "Show inspector")
             }
-        }
-        .padding(.horizontal, 11)
-        .frame(minWidth: minWidth, minHeight: 34)
-        .background(AppTheme.thumbnailFill, in: RoundedRectangle(cornerRadius: 10, style: .continuous))
-        .overlay {
-            RoundedRectangle(cornerRadius: 10, style: .continuous)
-                .stroke(linkFieldFocused ? AppTheme.selectedStroke : AppTheme.panelStroke, lineWidth: 1)
-        }
-    }
-
-    private var addMenu: some View {
-        Menu {
-            Button("Add from Clipboard") {
-                store.addFromClipboard()
+            HStack(spacing: 10) {
+                Image(systemName: "link").foregroundStyle(AppTheme.subtleAccent)
+                TextField("", text: $link)
+                    .textFieldStyle(.plain)
+                    .tint(AppTheme.subtleAccent)
+                    .focused($focused)
+                    .onSubmit(addLinks)
+                    .frame(minWidth: 78)
+                    .fieldHint("Video or playlist link", isEmpty: link.isEmpty)
+                if !link.isEmpty {
+                    Button { link = "" } label: { Image(systemName: "xmark.circle.fill") }
+                        .buttonStyle(.plain).foregroundStyle(AppTheme.secondaryText).accessibilityLabel("Clear link")
+                }
+                Divider().frame(height: 16)
+                Menu {
+                    Picker("Default format", selection: Binding(
+                        get: { store.defaultPresetID },
+                        set: { store.settings.preferredPresetID = $0; store.saveSettings() }
+                    )) {
+                        ForEach(store.visiblePresets) { preset in Text(preset.name).tag(preset.id) }
+                    }
+                } label: {
+                    Text(formatLabel).font(.callout.weight(.medium)).lineLimit(1)
+                }
+                .menuStyle(.borderlessButton)
+                .fixedSize()
+                .accessibilityLabel("Default format")
+                .help("Format for new downloads")
+                Button(action: addLinks) {
+                    Label(link.isEmpty ? "Paste" : "Add", systemImage: link.isEmpty ? "doc.on.clipboard" : "plus")
+                }
+                .buttonStyle(LibraryAction(primary: true))
+                .fixedSize()
             }
-            .keyboardShortcut("v", modifiers: [.command, .shift])
-
-            Button("Paste multiple links") {
-                isPasteSheetPresented = true
-            }
-        } label: {
-            Image(systemName: "ellipsis.circle")
+            .padding(.leading, 14)
+            .padding(.trailing, 7)
+            .frame(height: 50)
+            .background(AppTheme.glassTint, in: RoundedRectangle(cornerRadius: 14))
+            .overlay(RoundedRectangle(cornerRadius: 14).stroke(focused ? AppTheme.subtleAccent : AppTheme.panelStroke))
         }
-        .menuStyle(.borderlessButton)
-        .frame(width: 28)
-        .help("More ways to add links")
-        .accessibilityLabel("More ways to add links")
+        .padding(.horizontal, 20)
+        .padding(.top, 16)
     }
 
-    private var inspectorButton: some View {
-        Button {
-            isInspectorPresented.toggle()
-        } label: {
-            Image(systemName: "sidebar.trailing")
+    private var formatLabel: String {
+        switch store.defaultPresetID {
+        case ExportPreset.Defaults.mp41080: "1080p MP4"
+        case ExportPreset.Defaults.mp4720: "720p MP4"
+        case ExportPreset.Defaults.bestMP4: "Best HEVC"
+        default: String((store.preset(id: store.defaultPresetID)?.name ?? "Format").prefix(15))
         }
-        .buttonStyle(.bordered)
-        .help(isInspectorPresented ? "Hide inspector" : "Show inspector")
-        .accessibilityLabel(isInspectorPresented ? "Hide inspector" : "Show inspector")
-    }
-
-    private var queueButton: some View {
-        Button {
-            store.startQueue()
-        } label: {
-            Label(store.isQueueRunning ? "Stop" : "Start", systemImage: store.isQueueRunning ? "stop.fill" : "play.fill")
-        }
-        .buttonStyle(.bordered)
-        .tint(store.isQueueRunning ? AppTheme.danger : AppTheme.accent)
-        .keyboardShortcut(.return, modifiers: [.command])
-    }
-
-    private var detectedHLS: Bool {
-        URLExtractor.extract(from: link).urls.first.map { URLExtractor.isHLSURL($0.normalizedURL) } ?? false
     }
 
     private func addLinks() {
         let value = link.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard !value.isEmpty else { return }
-        store.selectedSection = .downloads
-        store.addURLs(from: value, source: detectedHLS ? "M3U8 field" : "link field")
-        link = ""
+        if value.isEmpty {
+            store.addFromClipboard()
+        } else if !store.addURLs(from: value, source: "link field").isEmpty {
+            link = ""
+        }
+    }
+}
+
+private extension View {
+    // AppKit dims TextField prompts a second time in a dark window.
+    func fieldHint(_ label: String, isEmpty: Bool) -> some View {
+        accessibilityLabel(label)
+            .overlay(alignment: .leading) {
+                if isEmpty {
+                    Text(label)
+                        .lineLimit(1)
+                        .foregroundStyle(AppTheme.secondaryText)
+                        .padding(.leading, 2)
+                        .allowsHitTesting(false)
+                        .accessibilityHidden(true)
+                }
+            }
     }
 }
 

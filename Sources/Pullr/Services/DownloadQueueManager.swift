@@ -13,6 +13,7 @@ final class DownloadQueueManager {
         ytDLPPath: String,
         arguments: [String],
         hevcFFmpegPath: String? = nil,
+        keepH264: Bool = false,
         eventHandler: @escaping (YTDLPEvent) -> Void,
         completion: @escaping (Result<YTDLPResult, Error>) -> Void
     ) {
@@ -23,6 +24,7 @@ final class DownloadQueueManager {
             ytDLPPath: ytDLPPath,
             arguments: arguments,
             hevcFFmpegPath: hevcFFmpegPath,
+            keepH264: keepH264,
             eventHandler: { [weak self] event in
                 guard self?.lock.withLock({ self?.services[itemID] === service }) == true else { return }
                 eventHandler(event)

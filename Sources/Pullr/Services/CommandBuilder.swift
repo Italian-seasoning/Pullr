@@ -31,7 +31,11 @@ enum CommandBuilderError: LocalizedError, Equatable {
 
 enum CommandBuilder {
     static func requiresHEVC(for request: DownloadCommandRequest) -> Bool {
-        request.preset.kind == .video && URLExtractor.isYouTubeURL(request.url)
+        request.preset.kind == .video && request.preset.id == ExportPreset.Defaults.bestMP4
+    }
+
+    static func checksPlaybackFormat(for request: DownloadCommandRequest) -> Bool {
+        request.preset.kind == .video && request.preset.isDefault
     }
 
     static func buildArguments(for request: DownloadCommandRequest) throws -> [String] {
@@ -70,10 +74,12 @@ enum CommandBuilder {
         if request.preset.id == ExportPreset.Defaults.bestYouTubeAudio || request.preset.forceSingleItem == true {
             arguments.append("--no-playlist")
         }
-        if requiresHEVC(for: request) {
-            // Match the working YouTube audio path; the default visionOS client
-            // can expose only unavailable HLS formats on this installation.
-            arguments += ["--extractor-args", "youtube:player_client=web_embedded,android_vr"]
+        if URLExtractor.isYouTubeURL(request.url) {
+            // Let the installed extractor choose its supported clients. Space
+            // requests out, including when refreshing an expired media URL.
+            arguments += ["--sleep-requests", "0.75", "--sleep-interval", "2",
+                          "--retries", "3", "--retry-sleep", "http:exp=1:8"]
+            if !isPlaylist && !arguments.contains("--no-playlist") { arguments.append("--no-playlist") }
         }
         arguments += javaScriptRuntimeArguments()
 
@@ -98,6 +104,9 @@ enum CommandBuilder {
             arguments.append("--playlist-reverse")
         }
 
+        if !isPlaylist {
+            arguments += ["--print", "before_dl:\(YTDLPService.metadataPrefix)%(.{title,uploader,thumbnail})j"]
+        }
         // Track the final file, including existing downloads and playlist entries.
         arguments += ["--print", "after_move:\(YTDLPService.outputPathPrefix)%(filepath)s", "--no-simulate", "--no-quiet", "--progress"]
 
@@ -148,13 +157,13 @@ enum CommandBuilder {
         }
     }
 
-    static func javaScriptRuntimeArguments(
-        candidates: [String] = [
-            "/opt/homebrew/bin/deno",
-            "/usr/local/bin/deno",
-            "\(NSHomeDirectory())/.deno/bin/deno"
-        ]
-    ) -> [String] {
+    static let denoCandidates = [
+        "/opt/homebrew/bin/deno",
+        "/usr/local/bin/deno",
+        "\(NSHomeDirectory())/.deno/bin/deno"
+    ] + (ProcessInfo.processInfo.environment["PATH"] ?? "").split(separator: ":").map { "\($0)/deno" }
+
+    static func javaScriptRuntimeArguments(candidates: [String] = denoCandidates) -> [String] {
         guard let path = candidates.first(where: FileManager.default.isExecutableFile(atPath:)) else { return [] }
         return ["--js-runtimes", "deno:\(path)"]
     }

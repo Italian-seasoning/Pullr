@@ -196,10 +196,7 @@ let tests: [(String, () throws -> Void)] = [
     }),
     ("CommandBuilder emits default preset arguments", {
         let expected: [(String, [String])] = [
-            ("Best MP4", ["-f", "bv*+ba/b", "--merge-output-format", "mp4"]),
-            ("1080p MP4", ["-f", "bv*[height<=1080]+ba/b[height<=?1080]", "--merge-output-format", "mp4"]),
-            ("720p MP4", ["-f", "bv*[height<=720]+ba/b[height<=?720]", "--merge-output-format", "mp4"]),
-            ("Best YouTube Audio", ["-f", "bestaudio/best", "-x", "--audio-format", "alac", "--no-playlist", "--extractor-args", "youtube:player_client=web_embedded,android_vr"]),
+            ("Best YouTube Audio", ["-f", "bestaudio/best", "-x", "--audio-format", "alac", "--no-playlist"]),
             ("Audio MP3", ["-x", "--audio-format", "mp3", "--audio-quality", "0"]),
             ("Audio M4A", ["-x", "--audio-format", "m4a"]),
             ("Original", ["-f", "best"])
@@ -245,21 +242,50 @@ let tests: [(String, () throws -> Void)] = [
         try expect(arguments.contains("%(playlist_title)s/%(playlist_index)03d - %(title)s.%(ext)s"), "Playlist folder template missing")
         try expect(arguments.contains("--ignore-config"), "Pullr should ignore external yt-dlp config files")
     }),
-    ("YouTube video downloads require HEVC conversion and final paths", {
-        var request = DownloadCommandRequest(url: "https://youtu.be/abc", preset: ExportPreset.defaultPresets[0], outputFolder: "/tmp", namingTemplate: "%(title)s.%(ext)s", playlistOptions: PlaylistOptions(), ffmpegPath: "/opt/homebrew/bin/ffmpeg", advancedArguments: [])
-        try expect(CommandBuilder.requiresHEVC(for: request), "YouTube video should finish as H.265")
-        let arguments = try CommandBuilder.buildArguments(for: request)
-        try expect(arguments.contains("after_move:\(YTDLPService.outputPathPrefix)%(filepath)s"), "Final paths must be reported, even for existing files")
-        try expect(arguments.contains("youtube:player_client=web_embedded,android_vr"), "Video downloads should use clients that expose downloadable YouTube formats")
-        request.preset = try unwrap(ExportPreset.defaultPresets.first { $0.kind == .audio }, "Audio preset missing")
-        try expect(!CommandBuilder.requiresHEVC(for: request), "Audio downloads should not be converted to video")
-        request.preset = try unwrap(ExportPreset.defaultPresets.first { $0.kind == .original }, "Original preset missing")
-        try expect(!CommandBuilder.requiresHEVC(for: request), "Original should preserve source codecs")
-        request.preset = ExportPreset.defaultPresets[0]
-        request.url = "https://youtube.com.evil.example/watch?v=abc"
-        try expect(!CommandBuilder.requiresHEVC(for: request), "Only real YouTube hosts should trigger the conversion")
-        request.url = "https://cdn.example/episode.m3u8"
-        try expect(!CommandBuilder.requiresHEVC(for: request), "Embedded stream downloads should keep their presets")
+    ("Video presets avoid AV1 and let yt-dlp negotiate YouTube clients", {
+        for preset in ExportPreset.defaultPresets {
+            let request = DownloadCommandRequest(url: "https://youtu.be/abc", preset: preset, outputFolder: "/tmp", namingTemplate: "%(title)s.%(ext)s", playlistOptions: PlaylistOptions(), ffmpegPath: "/opt/homebrew/bin/ffmpeg", advancedArguments: [])
+            let arguments = try CommandBuilder.buildArguments(for: request)
+            try expect(arguments.contains("after_move:\(YTDLPService.outputPathPrefix)%(filepath)s"), "Report final paths")
+            try expect(!arguments.contains("--extractor-args"), "Do not pin YouTube clients")
+            try expect(arguments.contains("--sleep-requests") && arguments.contains("--no-playlist"), "Pace single video requests")
+            try expectEqual(CommandBuilder.checksPlaybackFormat(for: request), preset.kind == .video, "Only video presets are converted")
+            try expectEqual(CommandBuilder.requiresHEVC(for: request), preset.id == ExportPreset.Defaults.bestMP4, "Only Best forces HEVC")
+            if preset.kind == .video {
+                let selector = try unwrap(preset.formatSelector, "Missing selector")
+                for choice in selector.components(separatedBy: "/") {
+                    try expect(choice.contains("[vcodec!^=?av01]") && choice.contains("[vcodec!^=?av1]"), "AV1 leaked into a fallback")
+                    if let height = preset.maxHeight { try expect(choice.contains("[height<=?\(height)]"), "Missing resolution cap") }
+                }
+            }
+        }
+    }),
+    ("Notch accepts direct video addresses and Pins without matching lookalikes", {
+        for url in ["https://www.pinterest.ca/pin/123/", "https://pin.it/abc", "https://v1.pinimg.com/videos/a.mp4?sig=1&b=2", "https://example.org/a.m3u8"] {
+            try expectEqual(URLExtractor.quickLink(url), url, "Copied video changed")
+        }
+        for url in ["https://pinterest.com.evil.test/pin/2", "https://pinterest.ca/search/test", "https://www.youtube.com/results?v=abc", "https://example.org/", "https://u:p@pin.it/secret", "file:///video.mp4", "notes https://pin.it/abc"] {
+            try expect(URLExtractor.quickLink(url) == nil, "Unexpected clipboard prompt for \(url)")
+        }
+        try expectEqual(URLExtractor.quickLink("https://youtu.be/id?list=mix"), "https://www.youtube.com/watch?v=id", "Mix dropped")
+    }),
+    ("Batch links are bounded, deduplicated, ordered and video-only", {
+        let prefix = "pullr://batch?presetID=\(ExportPreset.Defaults.mp41080)&ids="
+        let link = try unwrap(URL(string: prefix + "one%2Ctwo%2Cone"), "Bad fixture")
+        let request = try unwrap(BrowserPresetRequest(deepLink: link), "Batch ignored")
+        try expectEqual(request.urls, ["https://www.youtube.com/watch?v=one", "https://www.youtube.com/watch?v=two"], "Invalid batch")
+        try expect(request.startImmediately, "Batch should run in background")
+        for ids in ["", ",", "a,,b", "a%26more", Array(repeating: "a", count: 201).joined(separator: ",")] {
+            let bad = try unwrap(URL(string: prefix + ids), "Bad fixture")
+            try expect(BrowserPresetRequest(deepLink: bad) == nil, "Invalid batch accepted")
+        }
+    }),
+    ("YouTube failures distinguish rate limits, missing runtimes and denied media", {
+        let url = "https://youtu.be/video"
+        for (error, hint) in [("HTTP Error 429", "limiting"), ("Sign in to confirm", "account"), ("n challenge solving failed", "Deno"), ("ERROR: HTTP Error 403", "403")] {
+            try expect(YTDLPService.failureMessage(url: url, logs: [error], code: 1).contains(hint), "Missing hint for \(error)")
+        }
+        try expect(!YTDLPService.shouldRetryTransient403(url: url, logs: ["WARNING: may yield HTTP Error 403", "ERROR: private video"], alreadyRetried: false), "A warning is not a failed transfer")
     }),
     ("CommandBuilder pins an installed Deno runtime", {
         try expectEqual(
@@ -383,9 +409,9 @@ let tests: [(String, () throws -> Void)] = [
         try expectEqual(loaded.last?.name, "Podcast", "Custom preset should persist")
         let bestAudio = try unwrap(loaded.first { $0.id == ExportPreset.Defaults.bestYouTubeAudio }, "Best audio preset should load")
         try expect(bestAudio.customArguments.contains("alac"), "Saved best audio preset should receive the Music-compatible format")
-        try expect(bestAudio.customArguments.contains("youtube:player_client=web_embedded,android_vr"), "Saved best audio preset should receive current YouTube client args")
+        try expect(!bestAudio.customArguments.contains("--extractor-args"), "Legacy client override survived migration")
         let capped = try unwrap(loaded.first { $0.id == ExportPreset.Defaults.mp41080 }, "1080p preset should load")
-        try expect(capped.customArguments.contains("bv*[height<=1080]+ba/b[height<=?1080]"), "Capped preset should accept unreported height")
+        try expect(capped.formatSelector?.contains("[height<=?1080][vcodec!^=?av01]") == true, "Capped preset migration")
         try expectEqual(store.resetDefaults(), ExportPreset.defaultPresets, "Reset should restore defaults")
     }),
     ("ListeningHistoryStore reads native-host events and clears them", {

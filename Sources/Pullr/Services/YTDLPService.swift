@@ -14,6 +14,7 @@ struct YTDLPResult: Equatable {
 
 enum YTDLPEvent {
     case log(String)
+    case metadata(title: String?, uploader: String?, thumbnail: String?)
     case progress(ProgressSnapshot)
     case status(DownloadStatus)
     case outputPath(String)
@@ -32,7 +33,7 @@ enum YTDLPServiceError: LocalizedError {
         switch self {
         case .alreadyRunning: "A download is already running."
         case .missingBinary: "yt-dlp was not found. Choose a binary path in Settings."
-        case .missingFFmpeg: "ffmpeg is required to save YouTube videos as H.265. Check Dependencies in Settings."
+        case .missingFFmpeg: "ffmpeg is required to prepare MP4 video. Check Dependencies in Settings."
         case .conversionFailed(let message): "H.265 conversion failed: \(message) The source download was kept."
         case .cancelled: "The download was cancelled."
         case .launchFailed(let message): message
@@ -41,6 +42,7 @@ enum YTDLPServiceError: LocalizedError {
 }
 
 final class YTDLPService {
+    static let metadataPrefix = "__PULLR_METADATA__:"
     static let outputPathPrefix = "__PULLR_OUTPUT__:"
     private let readQueue = DispatchQueue(label: "Pullr.YTDLPService.read")
     private let stateLock = NSLock()
@@ -57,6 +59,7 @@ final class YTDLPService {
         ytDLPPath: String,
         arguments: [String],
         hevcFFmpegPath: String? = nil,
+        keepH264: Bool = false,
         eventHandler: @escaping (YTDLPEvent) -> Void,
         completion: @escaping (Result<YTDLPResult, Error>) -> Void
     ) {
@@ -95,6 +98,14 @@ final class YTDLPService {
 
         var outputPaths: [String] = []
         runProcess(executable: ytDLPPath, arguments: arguments, lineHandler: { line in
+            if line.hasPrefix(Self.metadataPrefix) {
+                let data = Data(line.dropFirst(Self.metadataPrefix.count).utf8)
+                if let info = try? JSONSerialization.jsonObject(with: data) as? [String: Any] {
+                    eventHandler(.metadata(title: info["title"] as? String, uploader: info["uploader"] as? String,
+                                           thumbnail: info["thumbnail"] as? String))
+                }
+                return
+            }
             if line.hasPrefix(Self.outputPathPrefix) {
                 let path = String(line.dropFirst(Self.outputPathPrefix.count))
                 if !outputPaths.contains(path) { outputPaths.append(path) }
@@ -111,7 +122,7 @@ final class YTDLPService {
                 return
             }
             let paths = outputPaths
-            Task { await self.convertToHEVC(paths: paths, ffmpegPath: hevcFFmpegPath, eventHandler: eventHandler, completion: finish) }
+            Task { await self.convertToHEVC(keepH264: keepH264, paths: paths, ffmpegPath: hevcFFmpegPath, eventHandler: eventHandler, completion: finish) }
         })
     }
 
@@ -172,6 +183,7 @@ final class YTDLPService {
     }
 
     private func convertToHEVC(
+        keepH264: Bool,
         paths: [String],
         ffmpegPath: String,
         eventHandler: @escaping (YTDLPEvent) -> Void,
@@ -187,15 +199,15 @@ final class YTDLPService {
         }
         let source = URL(fileURLWithPath: path)
         let target = source.deletingPathExtension().appendingPathExtension("mp4")
-        let keepSource = await Self.isCompatibleHEVCMP4(source)
+        let keepSource = await Self.isCompatibleMP4(source, keepH264: keepH264)
         guard !stateLock.withLock({ isCancelling }) else {
             completion(.failure(YTDLPServiceError.cancelled))
             return
         }
         if keepSource {
             eventHandler(.outputPath(path))
-            eventHandler(.log("Keeping existing H.265 MP4 without re-encoding."))
-            await convertToHEVC(paths: Array(paths.dropFirst()), ffmpegPath: ffmpegPath, eventHandler: eventHandler, completion: completion)
+            eventHandler(.log(keepH264 ? "Keeping compatible MP4 without re-encoding." : "Keeping existing H.265 MP4 without re-encoding."))
+            await convertToHEVC(keepH264: keepH264, paths: Array(paths.dropFirst()), ffmpegPath: ffmpegPath, eventHandler: eventHandler, completion: completion)
             return
         }
         let temporary = source.deletingLastPathComponent().appendingPathComponent(".pullr-hevc-\(UUID().uuidString).mp4")
@@ -236,32 +248,32 @@ final class YTDLPService {
                 }
                 eventHandler(.outputPath(target.path))
                 eventHandler(.log("Saved H.265 video: \(target.lastPathComponent)"))
-                Task { await self.convertToHEVC(paths: Array(paths.dropFirst()), ffmpegPath: ffmpegPath, eventHandler: eventHandler, completion: completion) }
+                Task { await self.convertToHEVC(keepH264: keepH264, paths: Array(paths.dropFirst()), ffmpegPath: ffmpegPath, eventHandler: eventHandler, completion: completion) }
             } catch {
                 completion(.failure(error))
             }
         })
     }
 
-    private static func isCompatibleHEVCMP4(_ source: URL) async -> Bool {
-        guard source.pathExtension == "mp4" else { return false }
+    private static func isCompatibleMP4(_ source: URL, keepH264: Bool) async -> Bool {
+        guard ["mp4", "m4v"].contains(source.pathExtension.lowercased()) else { return false }
         do {
             let tracks = try await AVURLAsset(url: source).load(.tracks)
             var videoCount = 0
             for track in tracks {
                 let type = track.mediaType
                 let formats = try await track.load(.formatDescriptions)
-                let codec: FourCharCode
+                let codecs: [FourCharCode]
                 switch type {
                 case .video:
                     videoCount += 1
-                    codec = kCMVideoCodecType_HEVC
+                    codecs = keepH264 ? [kCMVideoCodecType_H264, kCMVideoCodecType_HEVC] : [kCMVideoCodecType_HEVC]
                 case .audio:
-                    codec = kAudioFormatMPEG4AAC
+                    codecs = [kAudioFormatMPEG4AAC]
                 default:
                     return false
                 }
-                guard !formats.isEmpty, formats.allSatisfy({ CMFormatDescriptionGetMediaSubType($0) == codec }) else { return false }
+                guard !formats.isEmpty, formats.allSatisfy({ codecs.contains(CMFormatDescriptionGetMediaSubType($0)) }) else { return false }
             }
             return videoCount == 1
         } catch {
@@ -367,9 +379,39 @@ final class YTDLPService {
             return false
         }
 
-        return logs.suffix(20).contains {
-            $0.localizedCaseInsensitiveContains("HTTP Error 403")
+        let recent = currentAttempt(logs)
+        return recent.contains { $0.contains("ERROR:") && $0.localizedCaseInsensitiveContains("HTTP Error 403") }
+            && !recent.contains { $0.localizedCaseInsensitiveContains("sign in") || $0.contains("HTTP Error 429") }
+    }
+
+    private static func currentAttempt(_ logs: [String]) -> ArraySlice<String> {
+        let start = logs.lastIndex { $0.hasPrefix("Starting download with preset:") } ?? 0
+        return logs[start...].suffix(35)
+    }
+
+    static func failureMessage(url: String, logs: [String], code: Int32) -> String {
+        let recent = currentAttempt(logs)
+        let text = recent.joined(separator: " ").lowercased()
+        if URLExtractor.isYouTubeURL(url) {
+            if text.contains("http error 429") || text.contains("rate-limit") {
+                return "YouTube is limiting requests. Wait before retrying this video."
+            }
+            if text.contains("sign in") || text.contains("private video") || text.contains("members-only") {
+                return "YouTube requires account access. Check the video in your browser. Pullr does not import cookies."
+            }
+            if text.contains("challenge solving failed") || text.contains("no supported javascript") || text.contains("yt-dlp-ejs") {
+                return "YouTube’s player could not load. Check Deno and update yt-dlp with its EJS component in Dependencies."
+            }
+            if text.contains("requested format is not available") {
+                return "This quality or codec is unavailable. Try another preset or update yt-dlp."
+            }
+            if recent.contains(where: { $0.contains("ERROR:") && $0.contains("403") }) {
+                return "YouTube denied the media request (403). Update yt-dlp, then try again later."
+            }
         }
+        return recent.last(where: { $0.hasPrefix("ERROR:") }).map { String($0.prefix(240)) }
+            ?? "yt-dlp exited with code \(code). Open the activity log for details."
+
     }
 
     private func emit(line: String, isError: Bool, eventHandler: @escaping (YTDLPEvent) -> Void) {

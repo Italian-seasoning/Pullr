@@ -25,9 +25,9 @@ func run(_ executable: String, _ arguments: [String]) throws -> Data {
     return output
 }
 
-func download(paths: [URL], liveURL: String? = nil, encoder: String = ffmpeg) throws -> String {
+func download(paths: [URL], liveURL: String? = nil, encoder: String = ffmpeg, keepH264: Bool = false) throws -> String {
     let service = YTDLPService(), finished = DispatchSemaphore(value: 0)
-    var result: Result<YTDLPResult, Error>?, finalPath: String?
+    var result: Result<YTDLPResult, Error>?, finalPath: String?, reportedTitle: String?
     let executable: String, arguments: [String]
     if let liveURL {
         let request = DownloadCommandRequest(url: liveURL, preset: ExportPreset.defaultPresets[0], outputFolder: directory.path, namingTemplate: "youtube-smoke.%(ext)s", playlistOptions: PlaylistOptions(), ffmpegPath: ffmpeg, advancedArguments: ["--no-playlist", "--socket-timeout", "20", "--retries", "1"])
@@ -37,8 +37,9 @@ func download(paths: [URL], liveURL: String? = nil, encoder: String = ffmpeg) th
         executable = "/bin/echo"
         arguments = [paths.map { YTDLPService.outputPathPrefix + $0.path }.joined(separator: "\n")]
     }
-    service.start(ytDLPPath: executable, arguments: arguments, hevcFFmpegPath: encoder, eventHandler: { event in
+    service.start(ytDLPPath: executable, arguments: arguments, hevcFFmpegPath: encoder, keepH264: keepH264, eventHandler: { event in
         if case .outputPath(let path) = event { finalPath = path }
+        if case .metadata(let title, _, _) = event { reportedTitle = title }
         if case .log(let line) = event, liveURL != nil { print(line) }
     }, completion: { value in result = value; finished.signal() })
     guard finished.wait(timeout: .now() + (liveURL == nil ? 15 : 180)) == .success else {
@@ -47,6 +48,9 @@ func download(paths: [URL], liveURL: String? = nil, encoder: String = ffmpeg) th
     }
     guard let result, try result.get().exitCode == 0, let finalPath else {
         throw SmokeFailure(message: "Download did not complete with a final output path")
+    }
+    if liveURL != nil, reportedTitle?.isEmpty != false {
+        throw SmokeFailure(message: "Missing title on the single-pass download")
     }
     return finalPath
 }
@@ -133,6 +137,10 @@ do {
     } else {
         let source = directory.appendingPathComponent("MP4 ü 'quoted'.mp4")
         _ = try run(ffmpeg, ["-hide_banner", "-loglevel", "error", "-f", "lavfi", "-i", "testsrc2=size=320x180:rate=24", "-f", "lavfi", "-i", "sine=frequency=440", "-t", "0.6", "-c:v", "libx264", "-c:a", "aac", source.path])
+        let inputBytes = try Data(contentsOf: source)
+        _ = try download(paths: [source], encoder: "/usr/bin/false", keepH264: true)
+        guard try Data(contentsOf: source) == inputBytes else { throw SmokeFailure(message: "H.264 passthrough changed input bytes") }
+        print("Offline H.264/AAC MP4 retained without invoking the encoder.")
         let httpSource = directory.appendingPathComponent("http-source.mp4")
         try FileManager.default.copyItem(at: source, to: httpSource)
         let cancelSource = directory.appendingPathComponent("cancel-source.mp4")

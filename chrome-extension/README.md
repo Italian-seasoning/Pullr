@@ -16,9 +16,15 @@ The unpacked extension has a stable ID: `eoinkcmbnjeogalchfalgfjbahbfiokj`.
 
 Native messaging sends the tab to Pullr without Chrome's external-protocol prompt.
 
-## YouTube music
+## Download video
 
-On a YouTube video, the main **Download YouTube video · H.265** button downloads that single video directly in Pullr. It does not require playback or embedded-stream detection. Both video buttons select the Best MP4 preset and start the download; Pullr converts the finished video to H.265. The native helper and URL-scheme fallback carry the same preset and start action.
+In **This tab**, choose a video Pin or YouTube video. **1080p** and **720p** favor H.264 for offline playback. **Best** saves HEVC. The quality choice is remembered locally.
+
+The **YouTube** tab lists unique videos from open Chrome windows, including Shorts and YouTube Music. Select up to 200 videos. **Download** sends one batch to Pullr in the background, while **Review in Droppy** offers a confirmation in the notch when the Pullr droplet is enabled. Playlist and mix parameters are removed. The popup sends only selected video IDs and quality for a batch. No new Chrome permissions are needed.
+
+Use version 1.2 or newer of the app and matching native helper. Reload Pullr at `chrome://extensions` after updating.
+
+## YouTube music
 
 On YouTube and YouTube Music, the popup has compact actions to find a confident Apple Music match, download and import the best audio, or add the current video to Pullr's normal download queue. Optional YouTube time tracking follows the website activity settings below.
 

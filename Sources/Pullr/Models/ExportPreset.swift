@@ -82,36 +82,25 @@ extension ExportPreset {
         static let maxResolution = UUID(uuidString: "293A4B5C-6D7E-4F80-9010-999999999999")!
     }
 
+    // Prefer directly playable H.264/AAC at travel resolutions. Unknown codecs
+    // (including direct HTTP files) are checked again after the download.
+    private static func video(_ id: UUID, _ name: String, height: Int? = nil, visible: Bool = true) -> ExportPreset {
+        let cap = height.map { "[height<=?\($0)]" } ?? ""
+        let video = cap + "[vcodec!^=?av01][vcodec!^=?av1]"
+        let selector = "bv*\(video)+ba/b\(video)"
+        let sorting = id == Defaults.storageSaver ? "res:720,+size,+br" :
+            (height == nil ? "res,vcodec:hevc,acodec:m4a" : "vcodec:h264,res,acodec:m4a")
+        return ExportPreset(
+            id: id, name: name, kind: .video, isDefault: true, isVisibleInDropdown: visible,
+            formatSelector: selector, maxHeight: height, mergeOutputFormat: "mp4",
+            customArguments: ["-f", selector, "-S", sorting, "--merge-output-format", "mp4"]
+        )
+    }
+
     static let defaultPresets: [ExportPreset] = [
-        ExportPreset(
-            id: Defaults.bestMP4,
-            name: "Best MP4",
-            kind: .video,
-            isDefault: true,
-            formatSelector: "bv*+ba/b",
-            mergeOutputFormat: "mp4",
-            customArguments: ["-f", "bv*+ba/b", "--merge-output-format", "mp4"]
-        ),
-        ExportPreset(
-            id: Defaults.mp41080,
-            name: "1080p MP4",
-            kind: .video,
-            isDefault: true,
-            formatSelector: "bv*[height<=1080]+ba/b[height<=?1080]",
-            maxHeight: 1080,
-            mergeOutputFormat: "mp4",
-            customArguments: ["-f", "bv*[height<=1080]+ba/b[height<=?1080]", "--merge-output-format", "mp4"]
-        ),
-        ExportPreset(
-            id: Defaults.mp4720,
-            name: "720p MP4",
-            kind: .video,
-            isDefault: true,
-            formatSelector: "bv*[height<=720]+ba/b[height<=?720]",
-            maxHeight: 720,
-            mergeOutputFormat: "mp4",
-            customArguments: ["-f", "bv*[height<=720]+ba/b[height<=?720]", "--merge-output-format", "mp4"]
-        ),
+        video(Defaults.mp41080, "Offline · 1080p MP4", height: 1080),
+        video(Defaults.mp4720, "Compact · 720p MP4", height: 720),
+        video(Defaults.bestMP4, "Best · HEVC MP4"),
         ExportPreset(
             id: Defaults.bestYouTubeAudio,
             name: "Best YouTube Audio",
@@ -123,8 +112,7 @@ extension ExportPreset {
                 "-f", "bestaudio/best",
                 "-x",
                 "--audio-format", "alac",
-                "--no-playlist",
-                "--extractor-args", "youtube:player_client=web_embedded,android_vr"
+                "--no-playlist"
             ]
         ),
         ExportPreset(
@@ -152,35 +140,9 @@ extension ExportPreset {
             formatSelector: "best",
             customArguments: ["-f", "best"]
         ),
-        ExportPreset(
-            id: Defaults.storageSaver,
-            name: "Storage Saver · 720p",
-            kind: .video,
-            isDefault: true,
-            formatSelector: "bv*[height<=720]+ba/b[height<=?720]",
-            maxHeight: 720,
-            mergeOutputFormat: "mp4",
-            customArguments: ["-f", "bv*[height<=720]+ba/b[height<=?720]", "-S", "res:720,+size,+br", "--merge-output-format", "mp4"]
-        ),
-        ExportPreset(
-            id: Defaults.balanced,
-            name: "Balanced · 720p",
-            kind: .video,
-            isDefault: true,
-            formatSelector: "bv*[height<=720]+ba/b[height<=?720]",
-            maxHeight: 720,
-            mergeOutputFormat: "mp4",
-            customArguments: ["-f", "bv*[height<=720]+ba/b[height<=?720]", "--merge-output-format", "mp4"]
-        ),
-        ExportPreset(
-            id: Defaults.maxResolution,
-            name: "Max Resolution · 1080p",
-            kind: .video,
-            isDefault: true,
-            formatSelector: "bv*[height<=1080]+ba/b[height<=?1080]",
-            maxHeight: 1080,
-            mergeOutputFormat: "mp4",
-            customArguments: ["-f", "bv*[height<=1080]+ba/b[height<=?1080]", "--merge-output-format", "mp4"]
-        )
+        // Keep the season IDs for saved plans without duplicating menu choices.
+        video(Defaults.storageSaver, "Storage Saver · 720p", height: 720, visible: false),
+        video(Defaults.balanced, "Balanced · 720p", height: 720, visible: false),
+        video(Defaults.maxResolution, "Max Resolution · 1080p", height: 1080, visible: false)
     ]
 }

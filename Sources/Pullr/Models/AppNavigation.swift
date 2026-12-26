@@ -74,16 +74,29 @@ struct ClipboardSuggestion: Identifiable, Equatable {
 }
 
 struct BrowserPresetRequest: Equatable {
-    var url: String
+    var urls: [String]
+    var url: String { urls[0] }
     var presetID: UUID
     var startImmediately: Bool
 
     init?(deepLink: URL) {
-        guard deepLink.scheme == "pullr", deepLink.host == "add" else { return nil }
+        guard deepLink.scheme == "pullr", ["add", "batch"].contains(deepLink.host ?? "") else { return nil }
         let queryItems = URLComponents(url: deepLink, resolvingAgainstBaseURL: false)?.queryItems ?? []
+        if deepLink.host == "batch" {
+            guard let ids = queryItems.first(where: { $0.name == "ids" })?.value,
+                  let urls = URLExtractor.batchURLs(ids),
+                  let value = queryItems.first(where: { $0.name == "presetID" })?.value,
+                  let id = UUID(uuidString: value),
+                  [ExportPreset.Defaults.mp41080, ExportPreset.Defaults.mp4720, ExportPreset.Defaults.bestMP4].contains(id)
+            else { return nil }
+            self.urls = urls
+            self.presetID = id
+            self.startImmediately = true
+            return
+        }
         guard queryItems.first(where: { $0.name == "captureKind" }) == nil,
               let url = queryItems.first(where: { $0.name == "url" || $0.name == "text" })?.value,
-              URLExtractor.isSupportedURL(url)
+              URLExtractor.webURL(url) != nil
         else { return nil }
         let presetID: UUID
         if let presetValue = queryItems.first(where: { $0.name == "presetID" })?.value {
@@ -94,7 +107,7 @@ struct BrowserPresetRequest: Equatable {
             guard URLExtractor.isYouTubeURL(url) else { return nil }
             presetID = ExportPreset.Defaults.bestMP4
         }
-        self.url = URLExtractor.singleYouTubeVideoURL(url)
+        self.urls = [URLExtractor.singleYouTubeVideoURL(url)]
         self.presetID = presetID
         self.startImmediately = ["1", "true"].contains(
             queryItems.first(where: { $0.name == "start" })?.value?.lowercased() ?? ""

@@ -9,12 +9,26 @@ const songTitle = document.querySelector("#song-title");
 const appleMusicButton = document.querySelector("#apple-music");
 const confirmAppleMusicButton = document.querySelector("#confirm-apple-music");
 const downloadAudioButton = document.querySelector("#download-audio");
-const sendYouTubeButton = document.querySelector("#send-youtube");
+const quality = document.querySelector("#quality");
+const batchButton = document.querySelector("#send-batch");
+const reviewButton = document.querySelector("#review-batch");
+const selectAllButton = document.querySelector("#select-all");
+const selected = new Set();
+let videos = [];
+let quickPage = false;
+let selectedView = "capture";
+let choseView = false;
 const hoursToggle = document.querySelector("#hours-toggle");
 const allowSiteButton = document.querySelector("#allow-site");
 const allowedSitesList = document.querySelector("#allowed-sites");
 const bestAudioPresetID = "3A4B5C6D-7E8F-4091-A120-AAAAAAAAAAAA";
-const bestVideoPresetID = "A1B2C3D4-E5F6-47A8-9B10-111111111111";
+const videoPresets = {
+  offline: "B2C3D4E5-F6A7-48B9-8C20-222222222222",
+  compact: "C3D4E5F6-A7B8-49C0-8D30-333333333333",
+  best: "A1B2C3D4-E5F6-47A8-9B10-111111111111"
+};
+const selectedPreset = () => videoPresets[quality.value] || videoPresets.offline;
+quality.addEventListener("change", () => chrome.storage.local.set({ videoQuality: quality.value }));
 let preferredStream = null;
 let currentMusic = null;
 let pendingMusicMatch = null;
@@ -22,12 +36,21 @@ let currentSite = null;
 let allowedSites = [];
 
 const setStatus = (message) => { status.textContent = message; };
+function showView(view) {
+  selectedView = view;
+  for (const section of ["capture", "batch", "tracking"]) {
+    document.querySelector("#" + section + "-view").hidden = view !== section;
+  }
+  document.querySelector("#quality-row").hidden = view === "tracking" || (view === "capture" && !quickPage);
+  setStatus("");
+  for (const button of document.querySelectorAll("[data-view]")) {
+    button.setAttribute("aria-pressed", String(button.dataset.view === view));
+  }
+}
 for (const button of document.querySelectorAll('[data-view]')) {
   button.addEventListener('click', () => {
-    const tracking = button.dataset.view === 'tracking';
-    document.querySelector('#capture-view').hidden = tracking;
-    document.querySelector('#tracking-view').hidden = !tracking;
-    for (const other of document.querySelectorAll('[data-view]')) other.setAttribute('aria-pressed', String(other === button));
+    choseView = true;
+    showView(button.dataset.view);
   });
 }
 
@@ -166,21 +189,91 @@ async function sendBestAudio(tab) {
   setStatus("Sent to Pullr. Your browser may ask for permission.");
 }
 
-async function sendYouTubeVideo(tab) {
+async function sendVideo(tab) {
   const url = PullrStreamCapture.singleYouTubeVideoURL(tab.url);
-  const message = { action: "add", url, presetID: bestVideoPresetID, start: true };
+  const presetID = selectedPreset();
+  const message = { action: "add", url, presetID, start: true };
+  const params = new URLSearchParams({ url, presetID, start: "1" });
+  await deliver(message, `pullr://add?${params}`, "Sent to Pullr for background download.");
+}
+
+async function deliver(message, fallback, success) {
   try {
     const response = await chrome.runtime.sendNativeMessage("app.pullr.native", message);
-    if (response?.ok) {
-      setStatus("H.265 video download started in Pullr.");
+    if (response?.ok) { setStatus(success); return; }
+    if (response?.error === "droplet_missing") {
+      setStatus("Enable the Pullr droplet in Droppy or use Download.");
       return;
     }
-  } catch {}
-
-  const params = new URLSearchParams({ url, presetID: bestVideoPresetID, start: "1" });
-  await chrome.tabs.create({ url: `pullr://add?${params}`, active: false });
-  setStatus("Sent to Pullr. Your browser may ask for permission.");
+  } catch { /* Chrome can also launch the registered URL scheme. */ }
+  try {
+    await chrome.tabs.create({ url: fallback, active: false });
+    setStatus("Approve the request if Chrome asks.");
+  } catch { setStatus("Couldn’t send the request. Check the native helper."); }
 }
+
+function updateSelection() {
+  const count = selected.size;
+  batchButton.textContent = count ? `Download ${count} video${count === 1 ? "" : "s"}` : "Download selected";
+  batchButton.disabled = reviewButton.disabled = count === 0 || count > 200;
+  selectAllButton.hidden = videos.length === 0;
+  selectAllButton.textContent = count >= Math.min(200, videos.length)
+    ? "Clear selection" : (videos.length > 200 ? "Select first 200" : "Select all");
+  document.querySelector("#batch-help").textContent = !videos.length
+    ? "Open YouTube video tabs, then reopen this menu."
+    : count > 200 ? "Select up to 200 videos at a time."
+      : `${count} of ${videos.length} selected across all windows · Duplicates removed`;
+}
+
+function renderVideos() {
+  const list = document.querySelector("#video-list");
+  list.replaceChildren();
+  for (const video of videos) {
+    const row = document.createElement("label");
+    const input = document.createElement("input");
+    input.type = "checkbox";
+    input.checked = selected.has(video.id);
+    input.addEventListener("change", () => {
+      if (input.checked) selected.add(video.id); else selected.delete(video.id);
+      updateSelection();
+    });
+    const name = document.createElement("span");
+    name.textContent = video.title;
+    row.title = video.title;
+    row.append(input, name);
+    list.append(row);
+  }
+  updateSelection();
+}
+
+async function loadVideos() {
+  videos = PullrStreamCapture.videoTabs(await chrome.tabs.query({}));
+  document.querySelector("#tab-count").textContent = videos.length || "";
+  videos.slice(0, 200).forEach(({ id }) => selected.add(id));
+  renderVideos();
+}
+
+selectAllButton.addEventListener("click", () => {
+  const clear = selected.size >= Math.min(200, videos.length);
+  selected.clear();
+  if (!clear) videos.slice(0, 200).forEach(({ id }) => selected.add(id));
+  renderVideos();
+});
+
+async function sendBatch(review) {
+  const ids = videos.filter(({ id }) => selected.has(id)).map(({ id }) => id);
+  if (!ids.length || ids.length > 200) return;
+  batchButton.disabled = reviewButton.disabled = true;
+  const presetID = selectedPreset();
+  const params = new URLSearchParams({ ids: ids.join(","), presetID });
+  const action = review ? "reviewBatch" : "batch";
+  const route = review ? "droppy://droplet/pullr/review" : "pullr://batch";
+  await deliver({ action, ids, presetID }, `${route}?${params}`,
+    review ? "Confirm the download in Droppy." : `Sent ${ids.length} to Pullr. You can close these tabs.`);
+  updateSelection();
+}
+batchButton.addEventListener("click", () => sendBatch(false));
+reviewButton.addEventListener("click", () => sendBatch(true));
 
 async function openAppleMusic(tab) {
   const details = currentMusic || { title: tab.title || "", artist: "", url: tab.url };
@@ -252,14 +345,24 @@ async function refresh() {
   renderAllowedSites();
 
   tabTitle.textContent = tab?.title || "Inspecting this tab";
+  quickPage = PullrStreamCapture.isYouTubeVideoURL(tab?.url) || PullrStreamCapture.isPin(tab?.url);
+  if (selectedView === "capture") document.querySelector("#quality-row").hidden = !quickPage;
   sendPageButton.disabled = !supported;
   if (!supported) {
-    setStatus("Open a normal web page first.");
+    sendPageButton.textContent = "Open a video page first";
+    document.querySelector("#capture-help").textContent = "Choose YouTube above to download videos from other tabs.";
     return;
   }
 
   const youtubeVideo = PullrStreamCapture.isYouTubeVideoURL(tab.url);
   music.hidden = !youtubeVideo;
+  if (PullrStreamCapture.isPin(tab.url)) {
+    sendPageButton.textContent = "Download Pin video";
+    document.querySelector("#capture-help").textContent = "Video Pins only. Playback isn’t required.";
+    const response = await chrome.runtime.sendMessage({ action: "streamsForTab", tabId: tab.id });
+    renderStreams(response?.streams || [], tab);
+    return;
+  }
   if (youtubeVideo) {
     // YouTube's signed media fragments are not standalone downloads.
     renderStreams([], tab);
@@ -270,16 +373,17 @@ async function refresh() {
       ? `${currentMusic.title} — ${currentMusic.artist}`
       : (currentMusic?.title || tab.title || "Current YouTube track");
     sendPageButton.disabled = false;
-    sendPageButton.textContent = "Download YouTube video · H.265";
-    document.querySelector("#capture-help").textContent = "Downloads this video as an H.265 MP4 in Pullr.";
-    setStatus("Ready to download. Playback is not required.");
+    sendPageButton.textContent = "Download video";
+    document.querySelector("#capture-help").textContent = "Saves an MP4 in the background. Playlists stay out of the queue.";
+
     return;
   }
   const response = await chrome.runtime.sendMessage({ action: "streamsForTab", tabId: tab.id });
   renderStreams(response?.streams || [], tab);
   sendPageButton.disabled = !preferredStream;
   sendPageButton.textContent = preferredStream ? "Send detected video to Pullr" : "No stream detected — play the video first";
-  setStatus(preferredStream ? "Ready to send. Downloads open in Pullr." : "Play the video, then reopen this extension.");
+  document.querySelector("#capture-help").textContent = preferredStream
+    ? "Choose a stream below to review it in Pullr." : "Play the video, then reopen this extension.";
 }
 
 sendPageButton.addEventListener("click", async () => {
@@ -288,8 +392,8 @@ sendPageButton.addEventListener("click", async () => {
     setStatus("Open a normal web page first.");
     return;
   }
-  if (PullrStreamCapture.isYouTubeVideoURL(tab.url)) {
-    await sendYouTubeVideo(tab);
+  if (PullrStreamCapture.isYouTubeVideoURL(tab.url) || PullrStreamCapture.isPin(tab.url)) {
+    await sendVideo(tab);
     return;
   }
   if (!preferredStream) {
@@ -326,11 +430,6 @@ downloadAudioButton.addEventListener("click", async () => {
   if (tab?.url && isYouTubeURL(tab.url)) await sendBestAudio(tab);
 });
 
-sendYouTubeButton.addEventListener("click", async () => {
-  const tab = await activeTab();
-  if (tab?.url && isYouTubeURL(tab.url)) await sendYouTubeVideo(tab);
-});
-
 hoursToggle.addEventListener("change", async () => {
   await chrome.storage.local.set({ hoursTrackingEnabled: hoursToggle.checked });
   setStatus(hoursToggle.checked ? "Hours tracking enabled on this Mac." : "Hours tracking is off.");
@@ -344,11 +443,17 @@ allowSiteButton.addEventListener("click", async () => {
   setStatus(`Tracking ${currentSite} while Chrome is focused.`);
 });
 
-chrome.storage.local.get(["hoursTrackingEnabled", "allowedSites", "websiteTrackingSync"])
+chrome.storage.local.get(["hoursTrackingEnabled", "allowedSites", "websiteTrackingSync", "videoQuality"])
   .then((settings) => {
+    if (Object.hasOwn(videoPresets, settings.videoQuality)) quality.value = settings.videoQuality;
     hoursToggle.checked = settings.hoursTrackingEnabled === true;
     allowedSites = Array.isArray(settings.allowedSites) ? settings.allowedSites : [];
     renderAllowedSites();
     renderTrackingSync(settings);
   });
-refresh().catch(() => setStatus("Pullr could not inspect this tab."));
+Promise.all([
+  refresh().catch(() => setStatus("Pullr could not inspect this tab.")),
+  loadVideos().catch(() => setStatus("Couldn’t list YouTube tabs."))
+]).then(() => {
+  if (!choseView && videos.length && sendPageButton.disabled) showView("batch");
+});

@@ -40,7 +40,7 @@ struct DownloadsSettingsView: View {
                     }
                 }
 
-                Text("Pullr starts up to this many yt-dlp processes at once. Keep this low on slow networks or large playlists.")
+                Text("YouTube videos run one at a time to reduce rate limits. Other downloads can run in parallel.")
                     .font(.caption)
                     .foregroundStyle(AppTheme.secondaryText)
 

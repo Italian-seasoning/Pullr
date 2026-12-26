@@ -28,6 +28,7 @@ struct AppStoreSmoke {
         case "$*" in
           *--dump-single-json*) echo '{"title":"Fixture","uploader":"Fixture"}'; exit 0 ;;
         esac
+        printf '%s\n' "$@" > '\(root.appendingPathComponent("arguments").path)'
         i=1
         while [ "$i" -le 20 ]; do
           printf '[download] %s.0%% of 1.00MiB at 1.00MiB/s ETA 00:01\n' "$i"
@@ -91,6 +92,24 @@ struct AppStoreSmoke {
         let waiting = makeStore()
         try await Task.sleep(nanoseconds: 200_000_000)
         try check(waiting.items[0].logs.contains("Fetching metadata..."), "Waiting download lost metadata prefetch")
+        let preset = ExportPreset.Defaults.mp41080
+        let firstBatch = URL(string: "pullr://batch?ids=alpha,beta,alpha&presetID=\(preset)")!
+        let secondBatch = URL(string: "pullr://batch?ids=beta,gamma&presetID=\(preset)")!
+        waiting.addFromDeepLink(firstBatch)
+        waiting.addFromDeepLink(secondBatch)
+        try check(waiting.isQueueRunning && waiting.activeItemIDs.count == 1, "YouTube should run one download at a time")
+        try check(waiting.items.count == 4, "Two overlapping batches should add only three links")
+        try check(waiting.items.last?.status == .waiting, "Background send started unrelated waiting work")
+        try check(!waiting.items.contains(where: { $0.status == .cancelled }), "Second batch stopped a running item")
+        try check(!waiting.items.prefix(3).contains(where: { $0.logs.contains("Fetching metadata...") }), "Background send generated redundant probes")
+        try await Task.sleep(nanoseconds: 200_000_000)
+        let arguments = try String(contentsOf: root.appendingPathComponent("arguments"), encoding: .utf8)
+        try check(arguments.contains("%(title)s [alpha 1080p].%(ext)s"), "Identically titled videos can collide")
+        waiting.stopQueue()
+        waiting.addFromDeepLink(URL(string: "pullr://batch?ids=beta&presetID=\(preset)")!)
+        try check(waiting.items.count == 4 && waiting.activeItemIDs.count == 1, "A waiting video should be reused and started")
+        try check(waiting.items.contains { $0.url.hasSuffix("v=beta") && waiting.activeItemIDs.contains($0.id) }, "Wrong waiting video started")
+        waiting.stopQueue()
         print("PASS: AppStore retained 20 logs with \(checkpoints) checkpoints; completion, restart, cancel/retry and no completed-history startup queries verified")
     }
 }

@@ -110,88 +110,21 @@ struct ThumbnailPlaceholder: View {
     var body: some View {
         GeometryReader { proxy in
             ZStack {
-                RoundedRectangle(cornerRadius: 12, style: .continuous)
-                    .fill(AppTheme.thumbnailFill)
-                    .overlay {
-                        LinearGradient(
-                            colors: [AppTheme.accent.opacity(0.16), .white.opacity(0.04), .clear],
-                            startPoint: .topLeading,
-                            endPoint: .bottomTrailing
-                        )
+                LandscapeCover(seed: item.url)
+                if let thumbnail = item.thumbnailURL, let url = URL(string: thumbnail) {
+                    if url.isFileURL, let image = NSImage(contentsOf: url) {
+                        Image(nsImage: image).resizable().scaledToFill()
+                    } else {
+                        AsyncImage(url: url) { image in
+                            image.resizable().scaledToFill()
+                        } placeholder: { Color.clear }
                     }
-
-                if let thumbnailURL = item.thumbnailURL, let url = URL(string: thumbnailURL) {
-                    AsyncImage(url: url) { phase in
-                        switch phase {
-                        case .success(let image):
-                            image
-                                .resizable()
-                                .scaledToFill()
-                                .frame(width: proxy.size.width, height: proxy.size.height)
-                                .clipped()
-                                .overlay {
-                                    LinearGradient(
-                                        colors: [.clear, .black.opacity(0.52)],
-                                        startPoint: .center,
-                                        endPoint: .bottom
-                                    )
-                                }
-                        case .failure:
-                            thumbnailFallback
-                                .frame(width: proxy.size.width, height: proxy.size.height)
-                        case .empty:
-                            thumbnailFallback
-                                .frame(width: proxy.size.width, height: proxy.size.height)
-                                .opacity(0.72)
-                        @unknown default:
-                            thumbnailFallback
-                                .frame(width: proxy.size.width, height: proxy.size.height)
-                        }
-                    }
-                } else {
-                    thumbnailFallback
-                        .frame(width: proxy.size.width, height: proxy.size.height)
-                }
-
-                VStack {
-                    Spacer()
-                    HStack {
-                        Label(item.isPlaylist ? playlistLabel : item.domain, systemImage: item.isPlaylist ? "list.bullet.rectangle" : "play.rectangle")
-                            .font(.caption.weight(.medium))
-                            .foregroundStyle(AppTheme.primaryText)
-                            .lineLimit(1)
-                            .padding(.horizontal, 8)
-                            .padding(.vertical, 5)
-                            .background(AppTheme.glassTint.opacity(0.92), in: RoundedRectangle(cornerRadius: 8, style: .continuous))
-                        Spacer()
-                    }
-                    .padding(8)
                 }
             }
             .frame(width: proxy.size.width, height: proxy.size.height)
-            .clipShape(RoundedRectangle(cornerRadius: 12, style: .continuous))
-            .contentShape(RoundedRectangle(cornerRadius: 12, style: .continuous))
+            .clipShape(RoundedRectangle(cornerRadius: proxy.size.height < 55 ? 7 : 12, style: .continuous))
         }
         .accessibilityHidden(true)
-    }
-
-    private var thumbnailFallback: some View {
-        VStack(spacing: 8) {
-            Image(systemName: item.isPlaylist ? "rectangle.stack" : "play.rectangle")
-                .font(.system(size: 34, weight: .regular))
-                .foregroundStyle(AppTheme.subtleAccent)
-            Text(item.domain)
-                .font(.caption)
-                .lineLimit(1)
-        }
-        .foregroundStyle(AppTheme.secondaryText)
-    }
-
-    private var playlistLabel: String {
-        if let count = item.playlistEntryCount, count > 0 {
-            return "\(count) videos"
-        }
-        return "Playlist"
     }
 }
 

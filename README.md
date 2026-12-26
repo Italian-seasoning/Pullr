@@ -5,40 +5,18 @@
 <h1 align="center">Pullr</h1>
 
 <p align="center">
-  <a href="https://nolan-mac-apps.nolankrahn.chatgpt.site/apps/pullr">Software showcase</a> ·
   <a href="https://italian-seasoning.github.io/Pullr/">Website</a> ·
   <a href="https://github.com/Italian-seasoning/Pullr/releases/latest">Latest preview</a> ·
   <a href="PRIVACY.md">Privacy</a>
 </p>
 
-Pullr is a native macOS download queue for media you own, have permission to save, or can legally access offline. It supports individual links, playlists, direct HLS streams, audio import into Apple Music, and an optional Chrome extension.
+Save videos for offline playback on your Mac. Paste a link, confirm a copied video Pin in Droppy, or select a batch of YouTube tabs in Chrome. Pullr also supports playlists, direct HLS streams, and audio import into Apple Music. Only download media you own, have permission to save, or can legally access offline.
 
-## Quick install
+## Download Pullr 1.2.0
 
-```sh
-brew install --cask italian-seasoning/tap/pullr
-```
+[macOS DMG](https://github.com/Italian-seasoning/Pullr/releases/download/v1.2.0/Pullr-1.2.0-macOS.dmg) · [Chrome extension and native helper](https://github.com/Italian-seasoning/Pullr/releases/download/v1.2.0/Pullr-1.2.0-Browser-Extension.zip) · [Droppy droplet](https://github.com/Italian-seasoning/Pullr/releases/download/v1.2.0/Pullr-1.2.0-Droppy-Droplet.zip)
 
-Install the media tools with `brew install yt-dlp ffmpeg deno`.
-
-Current preview: **1.1.4**. [Download the DMG](https://github.com/Italian-seasoning/Pullr/releases/download/v1.1.4/Pullr-1.1.4-macOS.dmg).
-
-Requires macOS 14 or newer on Apple silicon or Intel.
-
-These previews are not Apple-notarized. Homebrew verifies the archive checksum and leaves Gatekeeper enabled. If macOS blocks the first launch, review the app in **System Settings → Privacy & Security**. Sparkle verifies subsequent in-app updates with its signed feed.
-
-## See the app
-
-![Pullr playlist workspace with season-capture entry point](docs/screenshots/pullr-playlists.png)
-
-![Pullr export presets and format controls](docs/screenshots/pullr-presets.png)
-
-![Pullr dependency status and update controls](docs/screenshots/pullr-dependencies.png)
-
-[Watch the interface walkthrough](docs/screenshots/pullr-walkthrough.mp4). This short sequence shows the captured interface views; it is not a gameplay or download benchmark.
-
-Screenshots show local preview builds. Empty queues and standby states are shown where applicable.
-
+The Mac app runs on Apple silicon and Intel. The Chrome and Droppy integrations are optional and update separately from the app.
 
 ## Requirements
 
@@ -55,20 +33,46 @@ brew install yt-dlp ffmpeg deno
 
 ## Install
 
-Download the latest DMG from [Releases](https://github.com/Italian-seasoning/Pullr/releases). It contains Pullr.app and an `Install Pullr.command` helper; double-click the helper for a one-step install. Current preview builds are Sparkle-signed but not Apple-notarized, so Control-click Pullr and choose **Open** the first time.
+Open the DMG and drag Pullr into Applications, or double-click the included `Install Pullr.command` helper. Launch Pullr once before connecting Chrome or Droppy.
+
+This preview is ad-hoc signed and has no Apple notarization. If macOS blocks first launch, review the app in **System Settings → Privacy & Security**. Sparkle verifies subsequent in-app updates. A [Homebrew cask](https://github.com/Italian-seasoning/homebrew-tap) is also available and may lag the latest preview.
+
+## Quick downloads
+
+- In the extension, choose **This tab** to save a YouTube video or video Pin without playing it first. For embedded streams, start playback and select a detected stream to review in Pullr.
+- Open **YouTube** to select videos across Chrome windows. Choose **Download** to send them in one request, or **Review in Droppy** to confirm at the notch. The picker deduplicates videos and ignores playlists.
+- With the Pullr droplet enabled, copy a video address or Pin link and choose **Download** or **Skip** in the notch. A Pin link may lead to a photo. Only downloadable video Pins work.
+- Pullr can stay in the background. Its queue runs YouTube videos one at a time. The app must keep running while files transfer.
+- In the app, use **⌘1** for covers or **⌘2** for the list. Filter by status, search by title, site or creator, and select a cover to inspect it. The default filename includes the YouTube video ID and quality to keep same-title downloads separate.
+
+## Droppy
+
+Extract the [droplet archive](https://github.com/Italian-seasoning/Pullr/releases/download/v1.2.0/Pullr-1.2.0-Droppy-Droplet.zip). In Droppy 15.3 or later, add `PullrDroplet.droplet` under **Settings → Store → Local droplets**. Approve the local build when prompted. Enable clipboard reading for copied-link suggestions. You can turn suggestions off in the droplet settings.
+
+### Build the droplet from source
+
+With [DroppyKit](https://gitlab.com/droppyformac1/droppykit) 1.30 or later beside this checkout, run the following from the repository root.
+
+```sh
+cd Droplet
+../../droppykit/Scripts/build-droplet.sh --arch universal
+../../droppykit/Scripts/validate-droplet.sh --no-submission --bundle .build/PullrDroplet.droplet
+```
+
+The resulting bundle is `.build/PullrDroplet.droplet`.
 
 ## Chrome extension
 
-To update the extension and native messaging helper, download the [Browser Extension archive](https://github.com/Italian-seasoning/Pullr/releases/download/v1.1.4/Pullr-1.1.4-Browser-Extension.zip) and follow its README. Pullr’s in-app updater only updates the macOS app.
+To update the extension and native messaging helper, download the [Browser Extension archive](https://github.com/Italian-seasoning/Pullr/releases/download/v1.2.0/Pullr-1.2.0-Browser-Extension.zip) and follow its README. Pullr’s in-app updater only updates the macOS app.
 
 1. Open `chrome://extensions` and enable Developer mode.
-2. Choose **Load unpacked** and select `chrome-extension` from this repository.
-3. Run `./native-host/install.sh` from Terminal.
+2. Choose **Load unpacked** and select the extracted `chrome-extension` folder.
+3. In Terminal, run `./native-host/install.sh` from the extracted folder. Keep that folder in a permanent location.
 4. Reload the extension after updating its files.
 
 The extension can send supported pages to Pullr and match YouTube tracks in Apple Music. Website and YouTube hours tracking is optional and off by default; enable it from the extension popup.
 
-The popup separates **Capture media** and **Time tracking**, with labelled actions and a local sync status. Add an allowed website before enabling recording. The browser and native messaging helper record active time even when Pullr is quit; reopening Pullr reads the saved records. If the helper is unavailable, segments wait in local browser storage and retry automatically. Recording pauses at 2,000 pending segments until syncing recovers. Retries retain their original timestamps and avoid duplicate recent acknowledgements. Private/incognito tabs are excluded; non-YouTube records retain only the domain. Reload the unpacked extension after updating its files.
+The popup separates **This tab**, **YouTube**, and **Time tracking**. Add an allowed website before enabling recording. The browser and native messaging helper record active time even when Pullr is quit; reopening Pullr reads the saved records. If the helper is unavailable, segments wait in local browser storage and retry automatically. Recording pauses at 2,000 pending segments until syncing recovers. Retries retain their original timestamps and avoid duplicate recent acknowledgements. Private/incognito tabs are excluded; non-YouTube records retain only the domain. Reload the unpacked extension after updating its files.
 
 The native app uses flat charcoal panels and a time dashboard with recorded totals, website counts, and per-site detail. Its daily chart includes duration axes, weekday labels, and day selection for inspecting totals. Empty days display zero rather than a fabricated minute of activity.
 
@@ -80,6 +84,7 @@ The native app uses flat charcoal panels and a time dashboard with recorded tota
 python3 native-host/test_native_host.py
 node chrome-extension/test_music_tracker.js
 node chrome-extension/test_page_capture.js
+node chrome-extension/test_content_bridge.js
 node chrome-extension/test_stream_capture.js
 node chrome-extension/test_popup.js
 node chrome-extension/test_website_tracker.js
@@ -91,7 +96,9 @@ node chrome-extension/test_background_tracking.js
 
 For a compact local release, run `PULLR_CONFIGURATION=release ./script/build_and_run.sh --package`, then `python3 script/verify_local_build.py dist/Pullr.app`. Release builds optimize for size and include only this Mac's CPU architecture, including Sparkle's helpers. Set `PULLR_ARCHITECTURE=universal` to build for both Apple Silicon and Intel; the publication script does this automatically.
 
-YouTube video presets finish as H.265 (HEVC) MP4 files using the Mac's VideoToolbox encoder, with AAC audio and the `hvc1` tag for macOS playback. Pullr downloads the selected source quality, then converts it before marking the item complete. Audio and Original presets preserve their existing behavior. Failed or cancelled conversion keeps the source file.
+**Offline** targets 1080p and **Compact** targets 720p. Both favor H.264, skip known AV1 streams, and keep compatible H.264 or HEVC MP4 video with AAC without re-encoding. Other video formats are converted to HEVC with VideoToolbox. **Best** targets full resolution and HEVC. **Original** preserves source codecs and may include AV1. Failed or cancelled conversion keeps the source file.
+
+If YouTube rejects a request, check **Settings → Dependencies** for Deno and update yt-dlp. An installation without the [EJS component](https://github.com/yt-dlp/yt-dlp/wiki/EJS) may have fewer formats. Wait before retrying a rate limit. Private, restricted, and unavailable media can still fail.
 
 `./script/run_hevc_smoke.sh` checks actual encoding and failure preservation with generated fixtures. Set `PULLR_TEST_YOUTUBE_URL` to a short YouTube video to check the complete download and conversion path.
 

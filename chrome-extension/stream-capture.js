@@ -86,32 +86,54 @@
     return Number.isFinite(total) && total > 0 ? total : Number(value("content-length")) || 0;
   }
 
-  function singleYouTubeVideoURL(value) {
+  function videoID(value) {
     try {
       const url = new URL(value);
-      const host = url.hostname.toLowerCase();
-      if (!(host === "youtu.be" || host === "youtube.com" || host.endsWith(".youtube.com"))) return value;
-      const videoID = host === "youtu.be"
-        ? url.pathname.split("/").filter(Boolean)[0]
-        : (url.searchParams.get("v") || (/^\/(shorts|live|embed)\//.test(url.pathname) ? url.pathname.split("/")[2] : ""));
-      if (!videoID) return value;
-      const single = new URL("/watch", host === "youtu.be" ? "https://www.youtube.com" : url.origin);
-      single.searchParams.set("v", videoID);
-      return single.href;
-    } catch {
-      return value;
-    }
+      if (!["https:", "http:"].includes(url.protocol) || url.username || url.password) return null;
+      const host = url.hostname;
+      let id;
+      if (host === "youtu.be") id = url.pathname.split("/")[1];
+      else if (host === "youtube.com" || host.endsWith(".youtube.com")) {
+        id = url.pathname === "/watch" ? url.searchParams.get("v")
+          : url.pathname.match(/^\/(?:shorts|live|embed)\/([^/]+)\/?$/)?.[1];
+      }
+      return id && /^[a-zA-Z0-9_-]{1,64}$/.test(id) ? id : null;
+    } catch { return null; }
+  }
+
+  function singleYouTubeVideoURL(value) {
+    const id = videoID(value);
+    if (!id) return value;
+    const host = new URL(value).hostname;
+    return `https://${host === "youtu.be" ? "www.youtube.com" : host}/watch?v=${id}`;
   }
 
   function isYouTubeVideoURL(value) {
-    try {
-      const url = new URL(singleYouTubeVideoURL(value));
-      return ["http:", "https:"].includes(url.protocol)
-        && (url.hostname === "youtube.com" || url.hostname.endsWith(".youtube.com"))
-        && url.pathname === "/watch" && Boolean(url.searchParams.get("v"));
-    } catch {
-      return false;
+    return Boolean(videoID(value));
+  }
+
+  function videoTabs(tabs) {
+    const seen = new Set();
+    const videos = [];
+    for (const tab of tabs) {
+      if (tab.incognito) continue;
+      const id = videoID(tab.url);
+      if (!id || seen.has(id)) continue;
+      seen.add(id);
+      videos.push({ id, title: tab.title?.replace(/ - YouTube$/, "") || id });
     }
+    return videos;
+  }
+
+  function isPin(value) {
+    try {
+      const url = new URL(value);
+      if (!["https:", "http:"].includes(url.protocol) || url.username || url.password) return false;
+      if (url.hostname === "pin.it") return url.pathname.length > 1;
+      if (/(^|\.)pinimg\.com$/.test(url.hostname)) return /\.(mp4|m3u8)$/i.test(url.pathname);
+      return /(^|\.)pinterest\.(com|ca|co\.uk|de|fr|com\.au|es|it|jp|co\.kr)$/.test(url.hostname)
+        && /^\/pin\/[^/]+/.test(url.pathname);
+    } catch { return false; }
   }
 
   function badgeState(streamCount, isTracking) {
@@ -131,6 +153,8 @@
     mergeStream,
     safeRequestContext,
     responseSize,
+    videoTabs,
+    isPin,
     singleYouTubeVideoURL,
     isYouTubeVideoURL,
     badgeState

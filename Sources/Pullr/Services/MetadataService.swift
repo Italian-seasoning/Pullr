@@ -63,7 +63,7 @@ final class MetadataService {
             "--no-warnings",
             "--flat-playlist"
         ]
-        arguments += CommandBuilder.javaScriptRuntimeArguments()
+        arguments += Self.runtimeArguments(for: url)
         if let referrerURL, URLExtractor.isSupportedURL(referrerURL) {
             arguments += ["--referer", referrerURL]
         }
@@ -220,6 +220,12 @@ final class MetadataService {
         }
     }
 
+    private static func runtimeArguments(for url: String) -> [String] {
+        var arguments = CommandBuilder.javaScriptRuntimeArguments()
+        if URLExtractor.isYouTubeURL(url) { arguments += ["--sleep-requests", "0.75"] }
+        return arguments
+    }
+
     private func runDumpJSON(
         ytDLPPath: String,
         url: String,
@@ -233,10 +239,12 @@ final class MetadataService {
         process.executableURL = URL(fileURLWithPath: ytDLPPath)
         var arguments = [
             "--dump-single-json",
+            "--ignore-config",
             "--skip-download",
             "--no-warnings",
             "--flat-playlist"
         ]
+        arguments += Self.runtimeArguments(for: url)
         if let referrerURL, URLExtractor.isSupportedURL(referrerURL) {
             arguments += ["--referer", referrerURL]
         }

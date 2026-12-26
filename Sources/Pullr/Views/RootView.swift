@@ -5,7 +5,17 @@ struct RootView: View {
     @EnvironmentObject private var store: AppStore
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @State private var selectedDownloadID: UUID?
-    @State private var isInspectorPresented = true
+    @State private var isInspectorPresented = false
+    @State private var filter = QueueFilter.all
+    @State private var search = ""
+
+    private var matchingItems: [DownloadItem] {
+        store.items.filter { item in
+            filter.includes(item) && (search.isEmpty || item.displayTitle.localizedCaseInsensitiveContains(search)
+                || item.domain.localizedCaseInsensitiveContains(search)
+                || item.uploader?.localizedCaseInsensitiveContains(search) == true)
+        }
+    }
 
     var body: some View {
         ZStack {
@@ -19,13 +29,13 @@ struct RootView: View {
                 GeometryReader { geometry in
                     let inspectorWidth = MediaDeskLayout.inspectorWidth(
                         availableWidth: geometry.size.width,
-                        isVisible: isInspectorPresented && store.selectedSection == .downloads
+                        isVisible: isInspectorPresented && store.selectedSection == .downloads && !store.items.isEmpty
                     )
 
                     HStack(spacing: 0) {
                         VStack(spacing: 0) {
                             if store.selectedSection == .downloads {
-                                ToolbarView(isInspectorPresented: $isInspectorPresented)
+                                ToolbarView(isInspectorPresented: $isInspectorPresented, search: $search)
                             }
                             sectionContent
                             if store.selectedSection == .downloads {
@@ -83,7 +93,9 @@ struct RootView: View {
     private var sectionContent: some View {
         switch store.selectedSection {
         case .downloads:
-            MediaDeskDownloadList(selection: $selectedDownloadID)
+            MediaDeskDownloadList(selection: $selectedDownloadID, filter: $filter, search: $search,
+                                  showInspector: $isInspectorPresented, items: matchingItems,
+                                  inspectedID: isInspectorPresented ? selectedItem?.id : nil)
         case .playlists:
             SectionContainer(title: "Playlists", subtitle: "Review collection links and range defaults") {
                 PlaylistsView()
@@ -105,10 +117,10 @@ struct RootView: View {
 
     private var selectedItem: DownloadItem? {
         if let selectedDownloadID,
-           let item = store.items.first(where: { $0.id == selectedDownloadID }) {
+           let item = matchingItems.first(where: { $0.id == selectedDownloadID }) {
             return item
         }
-        return store.items.first
+        return matchingItems.first
     }
 
     @ViewBuilder
@@ -122,43 +134,147 @@ struct RootView: View {
     }
 }
 
+
 private struct MediaDeskSidebar: View {
+    @EnvironmentObject private var store: AppStore
     @Binding var selection: AppSection
+    @State private var pasteSheet = false
 
     var body: some View {
-        List(selection: $selection) {
-            Section {
-                ForEach(AppSection.allCases) { section in
-                    Label(section.title, systemImage: section.systemImage)
-                        .tag(section)
+        VStack(alignment: .leading, spacing: 5) {
+            HStack(spacing: 8) {
+                PullrMark().frame(width: 27, height: 27)
+                Text("Pullr").font(.system(size: 27, weight: .heavy, design: .rounded)).tracking(-1)
+            }
+            .padding(.horizontal, 10)
+            .padding(.bottom, 24)
+            Button { pasteSheet = true } label: {
+                Label("Add multiple", systemImage: "plus.rectangle.on.rectangle")
+                    .frame(maxWidth: .infinity, alignment: .leading)
+            }
+            .buttonStyle(LibraryAction())
+            .padding(.bottom, 20)
+            Text("LIBRARY").tracking(1.5).font(.system(size: 10, weight: .bold))
+                .foregroundStyle(AppTheme.tertiaryText).padding(.horizontal, 10).padding(.bottom, 5)
+            ForEach([AppSection.downloads, .playlists, .history, .listening]) { section in
+                destination(section)
+            }
+            Spacer()
+            Button { NSWorkspace.shared.open(URL(fileURLWithPath: store.settings.downloadFolder)) } label: {
+                Label("Open folder", systemImage: "folder")
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                    .padding(.horizontal, 12).frame(height: 36)
+            }
+            .buttonStyle(.plain)
+            .foregroundStyle(AppTheme.secondaryText)
+            .help(store.settings.downloadFolder)
+            destination(.settings)
+        }
+        .padding(.horizontal, 12).padding(.vertical, 18)
+        .background(AppTheme.sidebar.ignoresSafeArea())
+        .sheet(isPresented: $pasteSheet) { PasteURLsSheet().environmentObject(store) }
+    }
+
+    private func destination(_ section: AppSection) -> some View {
+        let active = selection == section
+        return Button { selection = section } label: {
+            HStack(spacing: 10) {
+                Image(systemName: section.systemImage).frame(width: 16)
+                Text(section.title).fontWeight(active ? .semibold : .regular)
+                Spacer(minLength: 0)
+                if section == .downloads {
+                    let count = store.items.filter { !$0.status.isTerminal }.count
+                    if count > 0 { Text(count.formatted()).monospacedDigit().font(.caption.bold()) }
                 }
             }
+            .foregroundStyle(active ? AppTheme.subtleAccent : AppTheme.secondaryText)
+            .padding(.horizontal, 12).frame(height: 36)
+            .background(active ? AppTheme.subtleAccent.opacity(0.12) : Color.clear, in: RoundedRectangle(cornerRadius: 9))
+            .contentShape(Rectangle())
         }
-        .listStyle(.sidebar)
-        .scrollContentBackground(.hidden)
-        .background(.clear)
-        .navigationTitle("Pullr")
+        .buttonStyle(.plain)
+        .accessibilityAddTraits(active ? .isSelected : [])
+    }
+}
+
+private enum QueueFilter: String, CaseIterable {
+    case all = "All", pending = "In queue", saved = "Saved", attention = "Needs attention"
+
+    func includes(_ item: DownloadItem) -> Bool {
+        switch self {
+        case .all: true
+        case .pending: !item.status.isTerminal
+        case .saved: item.status == .completed
+        case .attention: item.status == .failed || item.status == .cancelled
+        }
     }
 }
 
 private struct MediaDeskDownloadList: View {
     @EnvironmentObject private var store: AppStore
     @Binding var selection: UUID?
+    @Binding var filter: QueueFilter
+    @Binding var search: String
+    @Binding var showInspector: Bool
+    let items: [DownloadItem]
+    let inspectedID: UUID?
 
     var body: some View {
         VStack(spacing: 0) {
-            SectionHeader(
-                title: "Downloads",
-                subtitle: "Singles, streams, playlists, and seasons",
-                trailing: store.queueSummary
-            )
+            HStack(spacing: 10) {
+                Menu {
+                    Picker("Show", selection: $filter) {
+                        ForEach(QueueFilter.allCases, id: \.self) { option in
+                            Text(option.rawValue).tag(option)
+                        }
+                    }
+                } label: {
+                    Text(filter == .all ? "All downloads" : filter.rawValue)
+                        .font(.headline)
+                }
+                .menuStyle(.borderlessButton)
+                .fixedSize()
+                .accessibilityLabel("Filter downloads")
+                Text(items.count.formatted()).monospacedDigit().foregroundStyle(AppTheme.secondaryText)
+                Spacer(minLength: 0)
 
+                if store.seasonPlan != nil {
+                    Button { store.presentSeasonManager() } label: { Image(systemName: "rectangle.stack") }
+                        .buttonStyle(.plain).accessibilityLabel("Manage season")
+                }
+                Button { store.startQueue() } label: {
+                    Label(store.isQueueRunning ? "Stop queue" : "Start queue",
+                          systemImage: store.isQueueRunning ? "stop.fill" : "play.fill")
+                }
+                .buttonStyle(LibraryAction())
+                .keyboardShortcut(.return, modifiers: [.command])
+                .disabled(!store.isQueueRunning && !store.items.contains { $0.status == .waiting || $0.status == .failed })
+            }
+            .padding(.horizontal, 20).padding(.vertical, 14)
             if store.items.isEmpty {
                 MediaDeskEmptyState()
+            } else if items.isEmpty {
+                ContentUnavailableView {
+                    Label("No matching downloads", systemImage: "magnifyingglass")
+                } actions: {
+                    Button("Show all downloads") { filter = .all; search = "" }
+                }
+
+            } else if store.queueViewMode == .grid {
+                ScrollView {
+                    LazyVStack(alignment: .leading, spacing: 18) {
+                        covers(standaloneItems)
+                        ForEach(collectionTitles, id: \.self) { title in
+                            let group = collectionItems(named: title)
+                            CollectionHeader(title: title, items: group)
+                            covers(group)
+                        }
+                    }.padding(.horizontal, 20).padding(.bottom, 16)
+                }
             } else {
                 List(selection: $selection) {
                     if !standaloneItems.isEmpty {
-                        Section("Inbox") {
+                        Section("Videos and audio") {
                             ForEach(standaloneItems) { item in
                                 DownloadListRow(item: item)
                                     .tag(item.id)
@@ -179,18 +295,34 @@ private struct MediaDeskDownloadList: View {
                     }
                 }
                 .listStyle(.inset)
+                .onChange(of: selection) { _, id in if id != nil { showInspector = true } }
                 .scrollContentBackground(.hidden)
             }
         }
     }
 
+
+    @ViewBuilder
+    private func covers(_ group: [DownloadItem]) -> some View {
+        if !group.isEmpty {
+            LazyVGrid(columns: [GridItem(.adaptive(minimum: 174, maximum: 320), spacing: 16, alignment: .top)], spacing: 20) {
+                ForEach(group) { item in
+                    LibraryCover(item: item, selected: inspectedID == item.id) {
+                        selection = item.id
+                        showInspector = true
+                    }
+                }
+            }
+        }
+    }
+
     private var standaloneItems: [DownloadItem] {
-        store.items.filter { $0.sourcePlaylistTitle?.isEmpty != false }
+        items.filter { $0.sourcePlaylistTitle?.isEmpty != false }
     }
 
     private var collectionTitles: [String] {
         var seen = Set<String>()
-        return store.items.compactMap { item in
+        return items.compactMap { item in
             guard let title = item.sourcePlaylistTitle, !title.isEmpty, seen.insert(title).inserted else {
                 return nil
             }
@@ -199,7 +331,7 @@ private struct MediaDeskDownloadList: View {
     }
 
     private func collectionItems(named title: String) -> [DownloadItem] {
-        store.items.filter { $0.sourcePlaylistTitle == title }
+        items.filter { $0.sourcePlaylistTitle == title }
     }
 }
 
@@ -220,6 +352,10 @@ private struct DownloadListRow: View {
 
                 HStack(spacing: 6) {
                     Text(sourceLabel)
+                    if let preset = store.preset(id: item.selectedPresetID) {
+                        Text("·")
+                        Text(preset.name)
+                    }
                     if let speed = item.speed { Text(speed) }
                     if let eta = item.eta { Text("ETA \(eta)") }
                 }
@@ -230,7 +366,13 @@ private struct DownloadListRow: View {
 
             Spacer(minLength: 12)
 
-            if item.status == .waiting {
+            if item.status == .completed, let path = item.outputPath {
+                Button { store.openInFinder(path: path) } label: { Image(systemName: "folder") }
+                    .buttonStyle(.borderless).help("Show in Finder").accessibilityLabel("Show in Finder")
+            } else if item.status == .failed || item.status == .cancelled {
+                Button { store.retry(item) } label: { Image(systemName: "arrow.clockwise") }
+                    .buttonStyle(.borderless).help("Retry").accessibilityLabel("Retry download")
+            } else if item.status == .waiting && !store.isQueueRunning {
                 Button {
                     store.startQueue()
                 } label: {
@@ -251,13 +393,10 @@ private struct DownloadListRow: View {
             }
 
             VStack(alignment: .trailing, spacing: 5) {
-                Label(item.status.title, systemImage: item.status.systemImage)
-                    .font(.caption.weight(.medium))
-                    .foregroundStyle(item.status == .failed ? AppTheme.danger : AppTheme.secondaryText)
-                    .labelStyle(.titleAndIcon)
-
-                PullrProgressBar(progress: item.progress, status: item.status)
-                    .frame(width: 92)
+                StatusBadge(status: item.status)
+                if !item.status.isTerminal && item.status != .waiting {
+                    PullrProgressBar(progress: item.progress, status: item.status).frame(width: 92)
+                }
             }
         }
         .padding(.vertical, 5)
@@ -336,6 +475,11 @@ private struct DownloadInspectorView: View {
 
                 InspectorField(title: "Quality and format") {
                     PresetDropdownView(item: item)
+                        .disabled(item.status == .completed || store.activeItemIDs.contains(item.id))
+                    if [ExportPreset.Defaults.mp41080, ExportPreset.Defaults.mp4720].contains(item.selectedPresetID) {
+                        Text("H.264 or HEVC with AAC audio for offline playback.")
+                            .font(.caption).foregroundStyle(AppTheme.secondaryText)
+                    }
                 }
 
                 InspectorField(title: "Save to") {
@@ -411,7 +555,6 @@ private struct DownloadInspectorView: View {
             .padding(20)
         }
         .background(AppTheme.glassTint)
-        .navigationTitle("Inspector")
     }
 
     private var sourceLabel: String {
@@ -444,10 +587,26 @@ private struct InspectorField<Content: View>: View {
 
 private struct MediaDeskEmptyState: View {
     var body: some View {
-        ContentUnavailableView {
-            Label("Ready for a link", systemImage: "arrow.down.to.line.compact")
-        } description: {
-            Text("Paste a video, playlist, season page, or direct M3U8 link above.")
+        VStack(spacing: 10) {
+            ZStack {
+                ForEach([-1, 1, 0], id: \.self) { index in
+                    LandscapeCover(seed: "Pullr \(index)")
+                        .frame(width: 146, height: 84)
+                        .clipShape(RoundedRectangle(cornerRadius: 12))
+                        .overlay(RoundedRectangle(cornerRadius: 12).strokeBorder(.white.opacity(0.18)))
+                        .shadow(color: .black.opacity(0.4), radius: 8, y: 5)
+                        .rotationEffect(.degrees(Double(index) * 12))
+                        .offset(x: CGFloat(index) * 72, y: index == 0 ? 0 : 12)
+                }
+            }
+            .padding(.bottom, 36)
+            Text("Save a video for later")
+                .font(.system(size: 23, weight: .bold, design: .rounded))
+            Text("Paste a link above, copy a video address for Droppy, or select YouTube tabs in the Chrome extension.")
+                .foregroundStyle(AppTheme.secondaryText)
+                .multilineTextAlignment(.center)
+                .lineSpacing(3)
+                .frame(maxWidth: 340)
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity)
     }
@@ -544,12 +703,14 @@ private struct MediaDeskStatusBar: View {
                 }
                 Spacer()
                 Text("\(store.items.filter { $0.status == .waiting }.count) waiting")
+                Text("·")
+                Text("\(store.items.filter { $0.status == .completed }.count) saved")
             }
             .font(.caption.monospacedDigit())
             .foregroundStyle(AppTheme.secondaryText)
             .padding(.horizontal, 14)
-            .frame(height: 28)
-            .glassPanel(cornerRadius: 14, material: .ultraThinMaterial)
+            .frame(height: 32)
+            .overlay(alignment: .top) { Divider() }
             .accessibilityElement(children: .combine)
         }
         .padding(.horizontal, 10)

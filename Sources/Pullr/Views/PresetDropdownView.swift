@@ -6,7 +6,7 @@ struct PresetDropdownView: View {
 
     var body: some View {
         Picker("Export Preset", selection: selection) {
-            ForEach(store.visiblePresets) { preset in
+            ForEach(store.presets.filter { $0.isVisibleInDropdown || $0.id == item.selectedPresetID }) { preset in
                 Text(preset.name).tag(preset.id)
             }
         }

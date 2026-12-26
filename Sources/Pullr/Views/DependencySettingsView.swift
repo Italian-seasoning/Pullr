@@ -18,6 +18,9 @@ struct DependencySettingsView: View {
                     installHint: "brew install ffmpeg"
                 )
 
+                DependencyStatusRow(title: "Deno · YouTube JavaScript", check: store.dependencyReport.deno,
+                                    installHint: "brew install deno")
+
                 Button {
                     store.refreshDependencies()
                 } label: {
@@ -70,7 +73,7 @@ struct DependencySettingsView: View {
                     Text("Pullr needs yt-dlp and ffmpeg to download and convert media.")
                         .foregroundStyle(AppTheme.secondaryText)
 
-                    CopyableCommand(command: "brew install yt-dlp ffmpeg")
+                    CopyableCommand(command: "brew install yt-dlp ffmpeg deno")
                 }
             }
         }
